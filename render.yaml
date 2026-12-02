@@ -1,0 +1,13 @@
+# Render blueprint for the API (free plan; sleeps when idle, so the first request is slow).
+# The frontend is a static site and is deployed separately (Vercel / Netlify / Cloudflare Pages / GitHub Pages).
+services:
+  - type: web
+    name: scalemind-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: SCALEMIND_CORS_ORIGINS
+        sync: false # set to your deployed frontend origin, e.g. https://scalemind.vercel.app
