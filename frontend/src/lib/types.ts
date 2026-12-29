@@ -1,4 +1,4 @@
-/** Shapes shared with the FastAPI backend and the saved demo_results.json. */
+export type PolicyName = "threshold" | "q_learning" | "fixed_4" | "fixed_8"
 
 export interface TraceStep {
   step: number
@@ -11,20 +11,21 @@ export interface TraceStep {
   dropped: number
   cost: number
   reward: number
-  action: number
   latency_penalty: number
   dropped_penalty: number
   cost_penalty: number
   scaling_penalty: number
+  action: number
+  pending: number
+  trend: number
   sla_violated: boolean
   scaled: boolean
-  /** Discretised (cpu, demand, queue, instances) observed before the action. */
   state: number[]
-  /** Q-values [scale down, maintain, scale up]; null for rule-based controllers. */
   q_values: number[] | null
+  explanation?: string
 }
 
-export interface EpisodeSummary {
+export interface Summary {
   total_reward: number
   avg_latency_ms: number
   p95_latency_ms: number
@@ -37,161 +38,79 @@ export interface EpisodeSummary {
   scaling_events: number
 }
 
-export type MetricKey = keyof EpisodeSummary
-
 export interface PolicyRun {
-  name: string
-  summary: EpisodeSummary
+  name: PolicyName
+  summary: Summary
   trace: TraceStep[]
 }
 
-export interface SimulationResult {
+export interface PatternInfo {
+  id: string
   scenario: string
-  seed: number
-  sla_latency_ms: number
-  intensity: number
+  label: string
+  description: string
+}
+
+export interface Comparison extends PatternInfo {
+  seed: number | null
   duration: number
-  initial_instances: number | null
-  initial_queue: number
-  /** Model used by the Q-learning controller. */
-  model: ModelSummary | null
   policies: PolicyRun[]
 }
 
-export interface ModelSummary {
-  id: "bundled" | "trained"
-  label: string
-  trained_episodes: number | null
-  seed: number | null
-  created_at: string | null
-  hyperparameters: AgentConfig | null
-  benchmark: OverallRow[] | null
-}
-
-export interface SimulationLimits {
-  intensity_min: number
-  intensity_max: number
-  duration_min: number
-  duration_max: number
-  duration_default: number
-}
-
-export interface RewardWeights {
-  latency: number
-  dropped: number
-  cost: number
-  scaling: number
-  max_latency_penalty: number
-}
-
-export interface SimConfig {
-  episode_length: number
-  min_instances: number
-  max_instances: number
-  initial_instances: number
-  capacity_per_instance: number
-  queue_capacity: number
-  instance_cost_per_step: number
-  base_latency_ms: number
-  max_cpu_for_latency: number
-  backlog_delay_ms: number
+export interface CompareResponse extends Omit<Comparison, "scenario"> {
   sla_latency_ms: number
-  reward: RewardWeights
-  cpu_bins: number[]
-  demand_bins: number[]
-  queue_bins: number[]
+  startup_delay: number
 }
 
-export interface AgentConfig {
-  alpha: number
-  gamma: number
-  epsilon_start: number
-  epsilon_min: number
-  epsilon_decay: number
-  seed: number | null
-}
-
-export interface CurvePoint {
-  episode: number
-  epsilon: number
-  total_reward: number
-  avg_latency_ms: number
-  sla_violation_rate: number
-  total_cost: number
-  total_dropped: number
-  scaling_events: number
-}
-
-export interface OverallRow extends EpisodeSummary {
-  policy: string
-}
-
-export interface ScenarioRow extends OverallRow {
-  scenario: string
-}
+type Row = Record<string, number | string>
 
 export interface Results {
-  config: SimConfig
+  config: Record<string, number | Record<string, number>>
   training: {
     episodes: number
-    seed: number
-    agent: AgentConfig
-    intensity_range?: [number, number]
-    backlog_probability?: number
-    curve: CurvePoint[]
+    seeds: number[]
+    shipped_seed: number
+    epsilon_decay: number
+    seed_ranges: Record<string, [number, number]>
+    validation_reward: Record<string, number>
+    curve: Row[]
+  }
+  patterns: PatternInfo[]
+  comparisons: Record<string, Comparison>
+  wikipedia: {
+    label: string
+    source_url: string
+    date: string
+    hours: number
+    min_views: number
+    max_views: number
+    scaling: string
   }
   evaluation: {
     scenarios: string[]
     policies: string[]
     seeds_per_scenario: number
-    trace_seed: number
-    overall: OverallRow[]
-    by_scenario: ScenarioRow[]
-    /** Present in the bundled demo file only. */
-    traces?: Record<string, Record<string, TraceStep[]>>
+    shipped: {
+      overall: Row[]
+      by_scenario: Row[]
+      wikipedia: Row[]
+      wins_vs_threshold: Record<string, number>
+    }
+    across_seeds: {
+      q_learning_overall: Row[]
+      baselines_overall: Row[]
+      q_learning_by_scenario: Row[]
+      baselines_by_scenario: Row[]
+      q_learning_wikipedia: Row[]
+      baselines_wikipedia: Row[]
+      per_seed_overall: Row[]
+    }
   }
 }
 
-export interface Meta {
-  scenarios: string[]
-  default_policies: string[]
-  config: SimConfig
-  model: {
-    loaded: boolean
-    id: string | null
-    state_shape: number[] | null
-    n_states: number | null
-    n_actions: number | null
-    trained_episodes: number | null
-  }
-  models: ModelSummary[]
-  active_model: "bundled" | "trained"
-  limits: SimulationLimits
-  max_training_episodes: number
-}
-
-export interface TrainingResult {
-  episodes: number
-  seed: number
-  eval_seeds: number
-  duration_s: number
-  curve: CurvePoint[]
-  overall: OverallRow[]
-  model: ModelSummary
-}
-
-export interface SimulationRequest {
-  scenario: string
-  seed: number
-  policies: string[]
-  intensity: number
-  duration: number
-  initial_instances: number
-  initial_queue: number
-}
-
-export interface TrainingRequest {
-  episodes: number
-  seed: number
-  eval_seeds: number
+export interface Health {
+  status: "ok" | "degraded"
+  model_loaded: boolean
+  results_loaded: boolean
+  errors: string[]
 }

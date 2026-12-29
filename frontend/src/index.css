@@ -76,15 +76,6 @@
   }
 }
 
-/* Recharts: keep text readable and remove the default focus outline. */
-.recharts-wrapper,
-.recharts-surface {
-  outline: none;
-}
-.recharts-text {
-  fill: var(--muted-foreground);
-}
-
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
