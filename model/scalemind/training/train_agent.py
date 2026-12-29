@@ -10,9 +10,13 @@ from scalemind.agent import QLearningAgent, QLearningConfig
 from scalemind.environment import SCENARIOS, CloudAutoscalingEnv, SimConfig
 from scalemind.utils import summarize_episode
 
-# Training workloads use seeds below this bound; evaluation starts at it, so
-# the evaluation workloads are never seen during training.
-TRAIN_SEED_LIMIT = 1_000_000
+# Workload seeds are split into three disjoint ranges so that nothing used to
+# train or to choose a model is reused for the final test:
+#   training    0          .. 399,999
+#   validation  500,000    .. 599,999  (chooses the shipped model and settings)
+#   test        1,000,000  ..          (reported results only)
+TRAIN_SEED_LIMIT = 400_000
+VALIDATION_SEED_START = 500_000
 
 # Training covers a range of traffic scales and some episodes start with a
 # backlog, so the policy is not tuned to a single demand level.

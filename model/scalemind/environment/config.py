@@ -18,8 +18,10 @@ class RewardWeights:
     latency: float = 1.0
     dropped: float = 10.0
     cost: float = 1.0
-    # Tuned on training workloads: 0.1 let the agent flap (~47 scaling events
-    # per episode); 0.6 brings that close to the threshold baseline.
+    # Penalty per step in which the controller changes the fleet. It discourages
+    # flapping (adding and removing servers repeatedly). It is small compared
+    # with the latency and drop penalties, so the learned policy still changes
+    # the fleet more often than the threshold rule; see README, Limitations.
     scaling: float = 0.6
     # Latency can explode when the queue grows; clip so one bad step cannot
     # dominate learning.
@@ -40,6 +42,10 @@ class SimConfig:
     capacity_per_instance: float = 100.0  # requests processed per step
     queue_capacity: float = 1000.0  # requests beyond this are dropped
     instance_cost_per_step: float = 1.0
+    # Steps a newly requested instance spends booting before it serves traffic.
+    # Scale-down is immediate. 0 restores instant scaling. Booting instances
+    # are billed like running ones (a VM is charged from launch).
+    startup_delay: int = 2
 
     # --- Latency model -------------------------------------------------
     base_latency_ms: float = 50.0  # service time on an idle instance
@@ -57,6 +63,9 @@ class SimConfig:
     demand_bins: tuple[float, ...] = (0.15, 0.3, 0.5, 0.7)
     # Backlog expressed in steps needed to drain it at current capacity.
     queue_bins: tuple[float, ...] = (0.05, 0.5, 2.0)
+    # Traffic trend: relative change of demand versus the previous step.
+    # Below -trend_threshold is "falling", above +trend_threshold is "rising".
+    trend_threshold: float = 0.08
 
     def __post_init__(self) -> None:
         if not 1 <= self.min_instances <= self.max_instances:
@@ -65,6 +74,10 @@ class SimConfig:
             raise ValueError("initial_instances must lie within [min, max].")
         if self.episode_length < 1:
             raise ValueError("episode_length must be positive.")
+        if self.startup_delay < 0:
+            raise ValueError("startup_delay must be >= 0.")
+        if self.trend_threshold < 0:
+            raise ValueError("trend_threshold must be >= 0.")
         for name in ("cpu_bins", "demand_bins", "queue_bins"):
             edges = getattr(self, name)
             if list(edges) != sorted(edges):
@@ -80,13 +93,20 @@ class SimConfig:
         return 0.85 * self.max_capacity
 
     @property
-    def state_shape(self) -> tuple[int, int, int, int]:
-        """Number of discrete levels of (cpu, demand, queue, instances)."""
+    def state_shape(self) -> tuple[int, ...]:
+        """Discrete levels of (cpu, demand, queue, instances, trend, booting).
+
+        Trend has 3 levels (falling, flat, rising). Booting instances are
+        counted as 0, 1 or 2+ (3 levels). With the defaults that is
+        4 x 5 x 4 x 8 x 3 x 3 = 5,760 states, small enough for a table.
+        """
         return (
             len(self.cpu_bins) + 1,
             len(self.demand_bins) + 1,
             len(self.queue_bins) + 1,
             self.max_instances - self.min_instances + 1,
+            3,
+            3,
         )
 
     def to_dict(self) -> dict[str, Any]:

@@ -26,7 +26,7 @@ def test_reset_is_reproducible_with_seed():
 
 
 def test_scaling_actions_change_instances_and_respect_bounds():
-    env, options = make_env([100.0] * 20, initial_instances=2)
+    env, options = make_env([100.0] * 20, initial_instances=2, startup_delay=0)
     env.reset(options=options)
     _, _, _, _, info = env.step(Action.SCALE_UP)
     assert info["metrics"].instances == 3 and info["metrics"].scaled
@@ -38,7 +38,7 @@ def test_scaling_actions_change_instances_and_respect_bounds():
     assert info["metrics"].instances == env.config.max_instances
     assert not info["metrics"].scaled  # already at the ceiling
 
-    env_min, options_min = make_env([10.0] * 20, initial_instances=1)
+    env_min, options_min = make_env([10.0] * 20, initial_instances=1, startup_delay=0)
     env_min.reset(options=options_min)
     _, _, _, _, info = env_min.step(Action.SCALE_DOWN)
     assert info["metrics"].instances == env_min.config.min_instances

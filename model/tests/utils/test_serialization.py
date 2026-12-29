@@ -9,7 +9,7 @@ def _row(**extra):
         "queue": 0.04, "latency_ms": 55.5555, "dropped": 0.0, "cost": 4.0, "reward": -1.23456,
         "latency_penalty": 0.0, "dropped_penalty": 0.0, "cost_penalty": 0.5, "scaling_penalty": 0.6,
         "action": 2, "sla_violated": False, "scaled": True, "state": [1, 2, 0, 3],
-        "q_values": None, "ignored": 9.9, **extra,
+        "q_values": None, "pending": 1, "trend": 2, "ignored": 9.9, **extra,
     }
 
 
@@ -22,6 +22,7 @@ def test_compact_trace_rounds_selects_and_is_json_serialisable():
     assert record["scaled"] is True
     assert record["state"] == [1, 2, 0, 3] and record["q_values"] is None
     assert record["cost_penalty"] == 0.5 and record["scaling_penalty"] == 0.6
+    assert record["pending"] == 1 and record["trend"] == 2
     json.dumps(record)
 
 

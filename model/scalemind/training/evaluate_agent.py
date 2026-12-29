@@ -6,14 +6,15 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
+from scalemind.explain import explain_decision
 from scalemind.environment import SCENARIOS, CloudAutoscalingEnv, SimConfig
 from scalemind.policy import Policy
-from scalemind.training.train_agent import TRAIN_SEED_LIMIT
 from scalemind.utils import summarize_episode
 
-EVAL_SEED_START = TRAIN_SEED_LIMIT
+EVAL_SEED_START = 1_000_000
 
 
 @dataclass
@@ -39,6 +40,7 @@ def run_episode(
     duration: int | None = None,
     initial_queue: float = 0.0,
     start_instances: int | None = None,
+    workload: np.ndarray | None = None,
 ) -> EpisodeResult:
     """Run one episode.
 
@@ -65,18 +67,27 @@ def run_episode(
     if initial is not None:
         options["initial_instances"] = initial
 
+    if workload is not None:
+        options["workload"] = workload
+        options["scenario_name"] = scenario
+
+    explain = getattr(policy, "explain", False)
     q_values = getattr(policy, "q_values", None)
     obs, info = env.reset(options=options)
     steps, trace = [], []
     done = False
     while not done:
+        before = info["metrics"]
         state = [int(level) for level in obs]
         values = q_values(obs) if q_values else None
-        action = policy.select_action(obs, info["metrics"])
+        action = policy.select_action(obs, before)
         obs, _, terminated, truncated, info = env.step(action)
         metrics = info["metrics"]
         steps.append(metrics)
-        trace.append({**asdict(metrics), "action": action, "state": state, "q_values": values})
+        row = {**asdict(metrics), "action": action, "state": state, "q_values": values}
+        if explain:
+            row["explanation"] = explain_decision(env.config, before, action)
+        trace.append(row)
         done = terminated or truncated
     return EpisodeResult(summarize_episode(steps), trace)
 

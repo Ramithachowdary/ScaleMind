@@ -107,6 +107,7 @@ class QLearningPolicy:
     def __init__(self, agent: QLearningAgent, name: str = "q_learning"):
         self.name = name
         self.initial_instances = None
+        self.explain = True  # evaluation records a plain-language reason per step
         self._agent = agent
 
     def reset(self) -> None:

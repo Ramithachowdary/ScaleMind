@@ -87,6 +87,6 @@ def test_trace_rows_carry_state_q_values_and_reward_components():
     row = learned[0]
     assert row["q_values"] == [-3.0, -1.0, -2.0]
     assert row["action"] == Action.MAINTAIN
-    assert len(row["state"]) == 4
+    assert len(row["state"]) == 6  # cpu, demand, queue, instances, trend, booting
     parts = row["latency_penalty"] + row["dropped_penalty"] + row["cost_penalty"] + row["scaling_penalty"]
     assert row["reward"] == pytest.approx(-parts)
