@@ -11,7 +11,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import Settings
 from app.context import load_context
-from app.routers import health, meta, models, results, simulations, training
+from app.routers import compare, health, meta, results
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -25,18 +25,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="ScaleMind API",
-        description="Reinforcement-learning cloud autoscaling: simulate, train and benchmark.",
-        version="0.1.0",
+        description=(
+            "Autoscaling advisor: compare a CPU-threshold rule with a learned "
+            "Q-learning policy on synthetic traffic and a real Wikipedia day."
+        ),
+        version="0.2.0",
         lifespan=lifespan,
     )
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
-        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
-    for module in (health, meta, models, results, simulations, training):
+    for module in (health, meta, results, compare):
         app.include_router(module.router)
     return app
 

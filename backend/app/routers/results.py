@@ -8,9 +8,16 @@ router = APIRouter(prefix="/api/v1", tags=["results"])
 
 
 @router.get("/results")
-def saved_results(ctx: AppContext = Depends(get_context)) -> dict[str, Any]:
-    """Saved training curve and benchmark results (without per-step traces)."""
-    summary = ctx.results_summary
-    if summary is None:
-        raise HTTPException(status_code=404, detail="No saved results on the server.")
-    return summary
+def results(ctx: AppContext = Depends(get_context)) -> dict[str, Any]:
+    """Saved evaluation results (summaries only, without per-step comparisons)."""
+    if ctx.results is None:
+        raise HTTPException(status_code=503, detail="Saved results are not loaded. " + " ".join(ctx.errors))
+    return ctx.results_summary or {}
+
+
+@router.get("/demo")
+def demo(ctx: AppContext = Depends(get_context)) -> dict[str, Any]:
+    """Saved results including the per-step Rule vs RL comparisons used by demo mode."""
+    if ctx.results is None:
+        raise HTTPException(status_code=503, detail="Saved results are not loaded. " + " ".join(ctx.errors))
+    return ctx.results
