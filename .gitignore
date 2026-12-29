@@ -17,5 +17,8 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Models trained through the API (the bundled model stays committed)
-model/artifacts/trained/
+
+# Coverage
+.coverage
+htmlcov/
+coverage.xml

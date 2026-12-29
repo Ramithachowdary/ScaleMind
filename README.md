@@ -1,348 +1,261 @@
-# ScaleMind RL
+# ScaleMind
 
-**Reinforcement Learning for Adaptive Cloud Autoscaling and Resource Optimization**
+**Rules react late. RL learns to scale early.**
 
-A tabular Q-learning agent learns when to scale a simulated cloud application up, down, or hold. It balances latency, SLA violations, dropped requests and instance cost under changing traffic, and is benchmarked against fixed provisioning and a CPU-threshold autoscaler on workloads it never saw during training. A React dashboard lets you replay workloads, watch the agent learn, and train a new agent live.
+ScaleMind is an autoscaling advisor. It learns, with reinforcement learning, when to add or remove servers for a cloud application, and it shows that learned policy side by side with the CPU-threshold rule that most autoscalers use. New servers take time to start, so a rule that waits until servers are already busy reacts late. ScaleMind learns to request servers when traffic starts rising.
 
-> Course project: 19AI505 Reinforcement Learning (Tech Society PBL).
-
----
-
-## Contents
-
-1. [Problem statement](#problem-statement)
-2. [Why reinforcement learning](#why-reinforcement-learning)
-3. [Features](#features)
-4. [Architecture](#architecture)
-5. [Repository structure](#repository-structure)
-6. [Tech stack and why](#tech-stack-and-why)
-7. [RL formulation](#rl-formulation)
-8. [Algorithm and hyperparameters](#algorithm-and-hyperparameters)
-9. [Simulator](#simulator)
-10. [Baselines and evaluation](#baselines-and-evaluation)
-11. [Results](#results)
-12. [REST API](#rest-api)
-13. [Dashboard](#dashboard)
-14. [Demo mode and cold starts](#demo-mode-and-cold-starts)
-15. [Getting started](#getting-started)
-16. [Tests](#tests)
-17. [Deployment](#deployment)
-18. [Configuration](#configuration)
-19. [Limitations and future work](#limitations-and-future-work)
+The project has three parts: a Python simulation and Q-learning engine, a small FastAPI service, and a one-page React app that runs live against the API or offline from saved results.
 
 ---
 
-## Problem statement
+## The problem
 
-Cloud applications face traffic that rises, spikes and falls. Static provisioning has two failure modes:
+Traffic changes. Too few servers means slow responses, SLA misses and dropped requests. Too many servers wastes money. Real servers also need time to boot, so the moment to add capacity is before the rush, not after it.
 
-- **Under-provisioning** causes long queues, slow responses (SLA violations) and dropped requests.
-- **Over-provisioning** wastes money on idle instances.
-
-Rule-based autoscalers (for example "add a server above 70% CPU") react to a single signal and need hand-tuned thresholds. The goal of this project is to learn a scaling policy from experience that makes a better trade-off between performance and cost, and to measure honestly whether it does.
-
-## Why reinforcement learning
-
-Scaling is a **sequential decision problem with delayed consequences**: adding an instance costs money now and pays off when a spike arrives; removing one saves money until traffic returns. There is no labelled "correct action" per situation, only a reward signal (low latency, no drops, low cost). That is the setting RL is built for. Supervised learning would need labelled optimal decisions; RL learns them by interacting with a simulator.
+A threshold rule ("add a server when CPU is above 70%, remove one below 30%") only looks at current CPU. It cannot see that traffic is rising, and it cannot account for servers that are still starting. Reinforcement learning can learn both from experience, because the reward tells it which sequences of decisions worked.
 
 ## Features
 
-- **RL engine from scratch**: Gymnasium cloud simulator, six workload scenarios, handwritten tabular Q-learning (no RL library).
-- **Fair benchmarking**: fixed-4, fixed-8 and threshold baselines on identical, unseen workloads (training and evaluation seeds are disjoint).
-- **FastAPI service**: health, metadata, saved results, on-demand simulation and on-demand training.
-- **Dashboard** (React + TypeScript): overview, side-by-side simulator with playback, training curves, benchmark explorer, and a method page that documents the design.
-- **Live training**: train a fresh agent from the browser and compare it with the baselines.
-- **Demo mode**: the dashboard works with no backend using bundled saved results, and switches to live automatically when the backend becomes reachable (built for free-tier cold starts).
-- **No database**: trained model (`.npz`) and results (JSON/CSV) are plain files.
-- **Tested**: 60 model tests, 17 API tests, strict TypeScript build.
+- **Rule vs RL comparison**: pick a traffic pattern and watch the threshold rule and ScaleMind run on exactly the same traffic.
+- **Realistic startup delay**: a requested server serves traffic only after 2 steps. Scale-down is immediate. Every controller faces the same delay.
+- **Traffic trend signal**: the agent sees whether traffic is falling, flat or rising, plus how many servers are still starting.
+- **Plain-language explanations**: every ScaleMind decision comes with a sentence such as "Traffic rising, CPU 62% on 4 servers. ScaleMind requested a server early, because a new server takes 2 steps to start."
+- **Verdict cards**: faster responses, fewer dropped requests, lower server cost and fewer SLA misses, with the winner marked for that run.
+- **Real traffic**: one day of English Wikipedia page views, used only for testing.
+- **Honest evaluation**: 5 training seeds, model chosen on validation workloads, results on held-out test workloads, reported as mean ± std.
+- **Offline demo mode**: the app works without the backend using bundled results, and labels itself "Demo mode" or "Live backend" correctly.
+- **Explainable model**: tabular Q-learning written from scratch, so every decision is a lookup in a table.
+
+## How it works
+
+1. **Watches traffic.** Each step the agent observes CPU, traffic level, queued requests, running servers, the traffic trend and the number of servers still starting.
+2. **Learns by trial and reward.** It explores scaling decisions in the simulator. Decisions that lead to low latency, few dropped requests and low cost get higher Q-values.
+3. **Scales early.** Because a new server takes 2 steps to start, the learned policy requests servers when traffic starts rising instead of waiting for CPU to cross a threshold.
+
+### Reinforcement learning setup
+
+| Part | Definition |
+| --- | --- |
+| State | (CPU level: 4, traffic level: 5, queue level: 4, running servers: 8, trend: 3, starting servers: 3) = 5,760 states |
+| Actions | scale down (-1), maintain, scale up (+1); fleet size stays between 1 and 8 |
+| Startup delay | a scale-up request becomes a starting server and joins the fleet 2 steps later; scaling down cancels a starting server first, otherwise removes a running one |
+| Trend | falling, flat or rising, from the relative change in demand since the previous step (threshold 8%) |
+| Reward | -(latency penalty + 10 x dropped share + cost + 0.6 x scaling action) |
+| Cost | running and starting servers are both billed |
+| Algorithm | tabular Q-learning, alpha 0.1, gamma 0.95, epsilon from 1.0 to 0.05 with decay 0.9997 per episode, 30,000 episodes |
+
+The reward weights are unchanged from the previous version. The scaling penalty discourages flapping; it is small compared with the latency and drop penalties, so ScaleMind still changes the fleet more often than the rule (see Limitations).
+
+### Baselines
+
+- **Rule**: CPU threshold autoscaler, scale up above 70% CPU, scale down below 30%, 3-step cooldown.
+- **Fixed 4** and **Fixed 8**: static fleets.
+
+## Results
+
+All numbers come from the committed artifacts, produced by `python -m scalemind.training.run_experiment`.
+
+Protocol: 5 agents trained with seeds 0 to 4. Each is scored on validation workloads (seeds 500,000 to 500,019 per scenario). The agent with the best validation reward (seed 3) is shipped. Final numbers use held-out test workloads (seeds 1,000,000 to 1,000,019 per scenario, 20 per scenario) and one real Wikipedia day. Training workloads use seeds below 400,000, so the three ranges do not overlap.
+
+Reward is higher (closer to zero) when better.
+
+### Overall, synthetic scenarios (shipped model, mean over 120 test episodes)
+
+| Policy | Reward | Avg latency (ms) | P95 latency (ms) | SLA misses | Cost | Dropped requests | Scaling actions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed 4 | -509.46 | 742.18 | 1796.11 | 41.68% | 800.00 | 4848.12 | 0.00 |
+| Fixed 8 | -200.93 | 94.18 | 172.61 | 1.77% | 1600.00 | 0.00 | 0.00 |
+| Rule (threshold) | -217.02 | 221.80 | 1038.73 | 9.61% | 1116.04 | 604.14 | 12.48 |
+| ScaleMind (shipped) | -190.14 | 161.91 | 474.70 | 8.43% | 1188.28 | 146.83 | 19.70 |
+| ScaleMind (5 training seeds, mean ± std) | -196.57 ± 6.17 | 164.88 ± 4.18 | 516.97 ± 46.85 | 8.25% ± 0.48 | 1211.36 ± 42.34 | 196.39 ± 96.07 | 21.58 ± 7.33 |
+
+### Per scenario (reward)
+
+| Traffic | Fixed 4 | Fixed 8 | Rule | ScaleMind shipped | ScaleMind 5 seeds (mean ± std) | Better of rule / ScaleMind |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Flat traffic (stable) | -107.03 | -200.00 | -144.20 | -166.44 | -171.12 ± 6.95 | Rule |
+| Traffic spike | -366.14 | -202.88 | -232.14 | -177.42 | -185.81 ± 14.91 | ScaleMind |
+| Gradual rise (ramp up) | -676.67 | -201.04 | -144.07 | -166.59 | -169.47 ± 5.10 | Rule |
+| Gradual fall (ramp down) | -788.87 | -200.74 | -325.25 | -238.26 | -243.57 ± 11.06 | ScaleMind |
+| Daily wave (periodic) | -727.98 | -200.84 | -245.79 | -200.50 | -215.51 ± 13.09 | ScaleMind |
+| Unpredictable (random) | -390.05 | -200.07 | -210.65 | -191.64 | -193.91 ± 3.86 | ScaleMind |
+| Real Wikipedia day | -1436.94 | -205.61 | -336.57 | -240.95 | -339.21 ± 112.52 | ScaleMind for the shipped model; about tied across seeds |
+
+Head to head, the shipped model beats the rule on reward in 76 of 120 test episodes: spike 20/20, gradual fall 20/20, daily wave 17/20, unpredictable 16/20, flat traffic 3/20, gradual rise 0/20.
+
+### Real Wikipedia day
+
+| Policy | Reward | Avg latency (ms) | P95 latency (ms) | SLA misses | Cost | Dropped requests |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed 4 | -1436.94 | 2007.96 | 2250.00 | 100.0% | 800 | 22881.7 |
+| Fixed 8 | -205.61 | 166.61 | 299.11 | 19.5% | 1600 | 0.0 |
+| Rule | -336.57 | 374.75 | 2000.00 | 31.0% | 1540 | 1302.8 |
+| ScaleMind (shipped) | -240.95 | 290.57 | 810.87 | 32.5% | 1403 | 26.5 |
+| ScaleMind (5 seeds, mean ± std) | -339.21 ± 112.52 | 467.92 ± 244.38 | 2215.85 ± 2172.67 | 38.3% ± 7.0 | 1393.6 ± 42.3 | 2136.9 ± 3697.2 |
+
+The shipped model beats the rule on the Wikipedia day, with far fewer dropped requests (26.5 vs 1302.8) and lower latency. Across the 5 training seeds the result is mixed: seeds 0, 2 and 3 beat the rule, seeds 1 and 4 lose to it, and the average (-339.21) is about the same as the rule (-336.57). Fixed 8 scores -205.61 on this day, better than both, by always running the maximum fleet at a higher cost.
+
+### Compared with the previous version
+
+| Version | Environment | ScaleMind reward | Rule reward | ScaleMind lead |
+| --- | --- | ---: | ---: | ---: |
+| Review 1 (a5e1776) | instant scaling, 1 training seed | -170.48 | -196.46 | 25.98 |
+| Previous main (1185934) | instant scaling, 1 training seed | -189.50 | -196.46 | 6.96 |
+| This version, shipped model | 2-step startup delay, trend signal, chosen by validation | -190.14 | -217.02 | 26.88 |
+| This version, 5 training seeds | same | -196.57 ± 6.17 | -217.02 | 20.45 |
+
+The environments differ, so absolute rewards are not directly comparable across versions. The fairest comparison within each version is ScaleMind against the rule in the same environment. In the previous main version ScaleMind had a worse SLA miss rate than the rule (7.98% vs 6.83%). In this version the shipped model has a slightly better SLA miss rate (8.43% vs 9.61%), and the 5-seed average is 8.25%.
+
+## What's new since Review 1
+
+- **Server startup delay**: new servers take 2 steps to start, so reacting late is punished the way it is in a real cloud.
+- **Traffic trend signal**: the agent sees if traffic is rising or falling, so it can scale ahead of a rush.
+- **Real Wikipedia day**: a real traffic trace is used as a held-out test, answering the question of real data.
+- **5 training seeds with validation-based model selection**: results no longer depend on one lucky seed.
+- **Plain-language explanations**: every ScaleMind decision is explained in one sentence.
+- **One-page product UI**: pattern picker, side-by-side playback, verdict cards, results table and limitations.
+- **Simpler codebase**: live training, experiment controls, extra pages and unused components were removed.
+- **Robust backend**: a corrupt model or results file no longer stops the server, and preview port 4173 is allowed by CORS.
+- **Project hygiene**: README for all operating systems, MIT license, author credit and GitHub Actions CI.
 
 ## Architecture
 
 ```text
-┌──────────────────────┐  HTTP/JSON   ┌──────────────────────┐  import   ┌───────────────────────┐
-│ frontend             │ ───────────► │ backend              │ ────────► │ model (scalemind)     │
-│ React + Vite + TS    │              │ FastAPI              │           │ Simulator, Q-learning │
-│ static hosting       │ ◄─────────── │ loads model + results│ ◄──────── │ baselines, evaluation │
-└──────────┬───────────┘              └──────────────────────┘           └───────────┬───────────┘
-           │ fallback when API is asleep/offline                                     │ writes
-           ▼                                                                         ▼
-  public/demo/demo_results.json  ◄──── npm run sync-demo ────  model/artifacts/ (q_table.npz, results)
+frontend (React + Vite + TS)  --HTTP/JSON-->  backend (FastAPI)  --imports-->  model (scalemind)
+        |                                         |
+        +-- demo mode: public/demo/demo_results.json <--+-- model/artifacts (q_table.npz, results)
 ```
 
-Design rules:
-
-- **Dependencies point one way**: `frontend → backend → model`. The RL code has no web code and can be used from a notebook or CLI.
-- **The backend is thin**: it loads the trained model once at startup and wraps model functions in HTTP endpoints.
-- **The frontend is independent**: it only knows the API's JSON, and can be hosted statically anywhere.
-- **Offline-first UI**: saved results ship with the frontend, so the app is never empty.
-
-## Repository structure
+## Project structure
 
 ```text
 ScaleMind/
-├── model/                        The RL system. Pure Python, no web code.
+├── model/
 │   ├── scalemind/
-│   │   ├── environment/          config.py, workload_generator.py, cloud_environment.py
-│   │   ├── agent/                q_learning.py (agent, config, policy wrapper)
-│   │   ├── baselines/            fixed.py, threshold_autoscaler.py
-│   │   ├── training/             train_agent, evaluate_agent, run_experiment (CLI)
-│   │   ├── utils/                metrics.py, serialization.py
-│   │   └── policy.py             Interface shared by every controller
-│   ├── tests/                    Mirrors the package layout (60 tests)
-│   ├── artifacts/                q_table.npz and results/ (demo_results.json, CSVs)
-│   └── pyproject.toml
-├── backend/                      FastAPI service
-│   ├── app/
-│   │   ├── main.py               App factory, lifespan, CORS, GZip
-│   │   ├── config.py             Environment-driven settings
-│   │   ├── context.py            Loaded model + results
-│   │   ├── schemas.py            Pydantic request/response models
-│   │   ├── routers/              health, meta, results, simulations, training
-│   │   └── services/             simulation.py, training.py
-│   ├── tests/                    API tests (17 tests)
-│   ├── Dockerfile
-│   └── pyproject.toml
-├── frontend/                     React + Vite + TypeScript dashboard
-│   ├── public/demo/              demo_results.json (bundled saved results)
-│   ├── scripts/sync-demo.mjs     Copies model results into public/demo
-│   └── src/
-│       ├── pages/                Overview, Simulator, Training, Benchmarks, Method
-│       ├── components/           ui/ (shadcn-style), charts/, layout/, common/
-│       ├── state/backend.tsx     Connection status, demo/live mode, cold-start polling
-│       └── lib/                  api client, types, formatting, policy styles
-├── render.yaml                   Backend deployment blueprint (Render, free plan)
+│   │   ├── environment/      simulator: startup delay, trend signal, workloads
+│   │   ├── agent/            tabular Q-learning (the model code)
+│   │   ├── baselines/        fixed fleets and the CPU threshold rule
+│   │   ├── data/             Wikipedia page views (raw JSON) and loader
+│   │   ├── training/         train, evaluate, run_experiment (single command)
+│   │   ├── explain.py        plain-language explanations
+│   │   └── utils/            metrics and trace serialization
+│   ├── artifacts/            q_table.npz (the trained model) and results/
+│   └── tests/
+├── backend/                  FastAPI: health, meta, results, demo, compare
+├── frontend/                 React app, one page
+├── docs/                     EXPERIMENTS.md, WHATS_NEW.md
+├── .github/workflows/ci.yml
+├── LICENSE
 └── README.md
 ```
 
-## Tech stack and why
+**Where the model is:** the trained table is `model/artifacts/q_table.npz`. The Q-learning code is `model/scalemind/agent/q_learning.py`.
 
-| Layer | Choice | Why |
-| --- | --- | --- |
-| RL engine | Python, NumPy, Pandas | Standard for RL; NumPy for the Q-table, Pandas for result tables and CSVs |
-| Environment API | Gymnasium | The standard RL interface (`reset`/`step`, spaces, `check_env`) |
-| Algorithm | Handwritten tabular Q-learning | Small discrete state space; fully transparent and explainable, which matters for a course project |
-| Backend | FastAPI, Uvicorn, Pydantic v2 | Typed, fast, automatic OpenAPI docs at `/docs`, easy to host |
-| Frontend | React 19, Vite, TypeScript | Fast dev/build, static output, strict types |
-| Styling | Tailwind CSS v4 + shadcn-style components (Radix primitives) | Consistent professional look without a heavy UI framework |
-| Charts | Recharts | Declarative charts that fit React |
-| Persistence | Files (`.npz`, JSON, CSV) | No genuine need for a database; keeps hosting free and simple |
-| Hosting | Static frontend + free container backend | Zero cost; cold starts handled by demo mode |
+## Quickstart
 
-## RL formulation
+Requirements: Python 3.10 or newer, Node.js 20 or newer.
 
-**State** (discretised to 640 states = 4 × 5 × 4 × 8):
+### macOS / Linux
 
-| Component | Bins |
-| --- | --- |
-| CPU utilisation | 4 levels (edges 0.4, 0.7, 0.9) |
-| Traffic level (demand / max capacity) | 5 levels |
-| Queue backlog | 4 levels |
-| Instance count | 8 values (1–8) |
+```bash
+git clone -b feature/rl-core https://github.com/Ramithachowdary/ScaleMind.git
+cd ScaleMind
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e "./model[dev]" -e "./backend[dev]"
 
-**Actions**: `0` scale down (−1), `1` hold, `2` scale up (+1), clipped to 1–8 instances.
+# backend, terminal 1
+cd backend
+uvicorn app.main:app --reload --port 8000
 
-**Reward** per step (negative weighted penalties):
-
-```text
-reward = -( 1.0 · latency_penalty
-          + 10.0 · dropped_requests / demand
-          + 1.0 · instances / max_instances
-          + 0.6 · [instance count changed] )
-
-latency_penalty = min(5, max(0, (latency − 250 ms) / 250 ms))
+# frontend, terminal 2
+cd frontend
+npm install
+npm run dev
 ```
 
-The scaling-churn weight was raised from 0.1 to 0.6 after early agents changed the fleet size far too often; poorly balanced weights teach the wrong behaviour.
+### Windows (PowerShell)
 
-**Episodes**: 200 steps per workload. Episodes end by truncation, not termination, so the learner still bootstraps from the final state.
+```powershell
+git clone -b feature/rl-core https://github.com/Ramithachowdary/ScaleMind.git
+cd ScaleMind
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".\model[dev]" -e ".\backend[dev]"
 
-## Algorithm and hyperparameters
+# backend, terminal 1
+cd backend
+uvicorn app.main:app --reload --port 8000
 
-```text
-Q(s, a) ← Q(s, a) + α · ( r + γ · max_a' Q(s', a') − Q(s, a) )
+# frontend, terminal 2
+cd frontend
+npm install
+npm run dev
 ```
 
-| Parameter | Value |
-| --- | --- |
-| Learning rate α | 0.1 |
-| Discount γ | 0.95 |
-| Exploration ε | 1.0 → 0.05 (× 0.995 per episode) |
-| Training episodes | 3000 |
-| Training workloads | random scenario, traffic scale 0.5–1.5×, random start fleet, backlog in 25% of episodes |
+Open http://localhost:5173. The app shows "Live backend" when the API is reachable and "Demo mode" when it is not. Demo mode also works by running only the frontend.
 
-- **ε-greedy exploration** with decay; training episodes start from a random instance count, a random traffic scale (0.5–1.5×) and, in 25% of episodes, an initial backlog, so the agent is not tuned to a single demand level.
-- **Tie-breaking**: never-visited states default to *hold*, a safe fallback.
-- **Reproducibility**: all workloads and agents are seeded.
+### Retrain and evaluate
 
-## Simulator
+```bash
+cd model
+python -m scalemind.training.run_experiment
+cd ../frontend
+npm run sync-demo
+```
 
-A deliberately simple, documented model (not a measurement of any real cloud):
+This trains seeds 0 to 4, selects the model on validation workloads, evaluates on the test workloads and the Wikipedia day, and rewrites `model/artifacts`. It takes about 10 minutes on a laptop CPU.
 
-- Each instance processes 100 requests per step; the queue holds up to 1000 requests and anything beyond is **dropped**.
-- CPU = processed / capacity. Latency = `50 ms / (1 − CPU)` (capped near saturation) + a backlog delay of 500 ms per step-worth of queue.
-- A step violates the **SLA** if latency exceeds 250 ms or any request is dropped.
-- Cost is 1 unit per instance per step.
-- Scaling takes effect immediately (no provisioning delay, a stated limitation).
-- **Six workload scenarios**: stable, traffic spike, gradual ramp-up, gradual ramp-down, repeating peaks, random walk, each with seeded random parameters.
+### Tests
 
-## Baselines and evaluation
+```bash
+cd model && python -m pytest -q
+cd ../backend && python -m pytest -q
+cd ../frontend && npm run build
+```
 
-| Controller | Behaviour |
-| --- | --- |
-| Fixed 4 | Static mid-size fleet |
-| Fixed 8 | Static peak-size fleet (the "never fail" ceiling, and expensive) |
-| Threshold | +1 instance above 70% CPU, −1 below 30%, 3-step cooldown (like common cloud rules) |
-| ScaleMind (Q-learning) | Learned policy |
-
-**Protocol**: 20 unseen workloads × 6 scenarios = 120 episodes per controller. Training seeds are below 1,000,000 and evaluation seeds start at 1,000,000, so evaluation workloads are never seen in training. Every controller runs on identical workloads. Metrics are means per episode.
-
-## Results
-
-Overall means across all scenarios (3000 training episodes, default conditions: 200 steps, 1.0× traffic, 2 starting instances, empty queue):
-
-| Controller | Total reward | Avg latency | SLA violations | Cost | Dropped | Scaling events |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed 4 | −509.5 | 742 ms | 41.7% | **800** | 4,848 | **0.0** |
-| Fixed 8 | −200.9 | 94 ms | **1.8%** | 1,600 | **0** | **0.0** |
-| Threshold | −196.5 | 190 ms | **6.8%** | 1,116 | 352 | 12.4 |
-| **ScaleMind (Q-learning)** | **−189.5** | 158 ms | 8.0% | 1,114 | 71 | 43.5 |
-
-**Honest reading**:
-
-- Best reward overall. At about the same cost as the threshold autoscaler it drops ~80% fewer requests and has ~17% lower average latency; it is ~30% cheaper than peak-size fixed provisioning.
-- It is **not better on every metric**: SLA violations are slightly worse than the threshold baseline, and it changes the fleet size about three to four times as often (some of that flapping is visible in the Simulator's decision inspector).
-- The agent observes queue and traffic level while the threshold baseline sees only CPU, so part of the gap reflects richer inputs, not only learning.
-- Everything is measured in a simulator with the assumptions above.
-
-Raw outputs live in `model/artifacts/results/` (`evaluation_summary.csv`, `evaluation_episodes.csv`, `training_history.csv`, `demo_results.json`).
-
-## REST API
-
-Interactive docs: `http://localhost:8000/docs`.
+## API
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Liveness and whether model/results are loaded (used for cold-start polling) |
-| GET | `/api/v1/meta` | Scenarios, policies, simulator config, active model, available models, experiment limits |
-| GET | `/api/v1/results` | Saved evaluation summary and training curve (no traces) |
-| POST | `/api/v1/simulations` | Run chosen policies on one workload (`scenario`, `seed`, `intensity` 0.5–1.5, `duration` 20–500, `initial_instances` 1–8, `initial_queue` 0–1000); returns per-step traces (state, Q-values, reward breakdown) and summaries |
-| POST | `/api/v1/training` | Train a fresh agent (bounded episodes), benchmark it, **save it as the latest trained model**, return curve and results |
-| GET | `/api/v1/models` | Bundled model and latest trained model |
-| PUT | `/api/v1/models/active` | Choose which model the simulator's Q-learning controller uses (`bundled` or `trained`) |
+| GET | /health | status ("ok" or "degraded"), whether the model and results loaded, and any load errors |
+| GET | /api/v1/meta | traffic patterns, simulator settings, model info |
+| GET | /api/v1/results | saved evaluation results without per-step traces |
+| GET | /api/v1/demo | saved results including the per-step comparisons |
+| POST | /api/v1/compare | run policies on one pattern: `{"pattern": "spike", "seed": 1000000, "policies": ["threshold", "q_learning"]}` |
 
-Trained models are stored as files under `model/artifacts/trained/` (`trained_model.npz`, `trained_model.json` with episodes, seed, hyperparameters and simulator config, and `active.json`). The bundled `q_table.npz` is never overwritten, and a saved model is ignored on startup if it was trained under a different simulator configuration.
+Patterns: `spike`, `periodic`, `ramp_up`, `ramp_down`, `stable`, `random`, `wikipedia`. Policies: `threshold`, `q_learning`, `fixed_4`, `fixed_8`.
 
-Error handling: invalid input returns `422`, a missing model returns `503`, and a second concurrent training request returns `429` (training is serialised so a free server cannot be overloaded).
+CORS allows http://localhost:5173, http://127.0.0.1:5173, http://localhost:4173 and http://127.0.0.1:4173 by default. Override with `SCALEMIND_CORS_ORIGINS`.
 
-## Dashboard
+## Data source
 
-| Page | What it shows |
-| --- | --- |
-| Overview | Headline results versus the threshold baseline, cost-versus-reliability scatter, results table |
-| Simulator | Experiment lab (see below) |
-| Training | Model list (bundled / trained, which is active), curves from the bundled model, hyperparameters, live training that saves a new model |
-| Benchmarks | Metric selector with per-scenario bars; full metrics table by scenario |
-| Method | Problem, MDP, reward, algorithm, simulator assumptions, baselines, limitations |
+Real traffic: Wikimedia REST API, page views of English Wikipedia, all access, user agents, hourly, 1 December 2026 (UTC).
+https://wikimedia.org/api/rest_v1/metrics/pageviews/aggregate/en.wikipedia/all-access/user/hourly/2026120100/2026120123
 
-### Simulator workflow
+The raw response is stored in `model/scalemind/data/wikipedia_pageviews_2026-12-01.json`. The 24 hourly counts are linearly interpolated to 200 steps. The busiest hour is mapped to the simulator peak demand (680 requests per step), and every hour is scaled by the same factor, so the shape is preserved. The trace is never used for training.
 
-1. **Choose a preset** (Traffic Spike, Overprovisioned, Queue Pressure, Periodic Traffic) or set the controls yourself: scenario, traffic intensity (0.5–1.5×), duration, workload seed, starting instances (1–8) and initial request backlog (0–queue limit). Simulator assumptions (capacity per instance, instance range, queue capacity, SLA target, cost per instance) are shown read-only: the agent was trained under exactly these.
-2. **Run Experiment.** Every selected controller gets the same workload, duration and initial backlog. Threshold and ScaleMind start from the chosen instance count; Fixed-N keeps its own size. All metrics are computed by the Python simulator.
-3. **Play back** with play/pause, previous/next step, reset, restart, a timeline slider and 0.5×/1×/2×/4× speed. Metric cards show incoming requests, instances, CPU, queue, response time and cost at the current step.
-4. **Inspect decisions** for any controller at the current step: the discretised state observed, the three Q-values from the actual Q-table (scale down / maintain / scale up, not probabilities), the selected action, resulting instances, CPU, queue and latency, and the reward split into latency, dropped, cost and scaling penalties. Rule-based controllers show "Not applicable" for Q-values.
-5. **Compare** the episode: total cost, average and P95 latency, SLA violations, dropped requests, average CPU, scaling events, total reward.
+## Limitations
 
-The header strip shows **Demo mode** (saved results, only the scenario can change) or **Backend simulation** (computed by the Python simulator; still a simulation, not real cloud monitoring), plus which Q-learning model is in use.
+- The simulator is simplified: one service, identical servers, no network or multi-tier effects.
+- On flat traffic and gradual rise the rule scores better. There is little to anticipate, and ScaleMind tends to keep more servers and change them more often.
+- ScaleMind changes the fleet more often than the rule (19.70 vs 12.48 actions per episode for the shipped model).
+- ScaleMind spends more on servers than the rule (1188 vs 1116 per episode) in exchange for lower latency and fewer dropped requests.
+- The Wikipedia result depends on the training seed: the shipped model wins, but the 5-seed average is about the same as the rule.
+- The Wikipedia trace is a page-view shape rescaled to the simulator, not a measured cloud workload.
+- Results depend on reward weights, which are design choices.
 
-**Training to simulation**: Training → *Train live* → the new model is saved and listed → *Use in Simulator* → run custom workloads on the Simulator page with that model → compare with Fixed and Threshold.
+## Roadmap
 
-The UI is responsive (desktop sidebar, mobile top navigation) and dark-themed.
+- SARSA and DQN variants of the agent.
+- Short-term traffic forecasting as an extra input.
+- A Kubernetes Horizontal Pod Autoscaler comparison on a real cluster.
+- More real traces, including several days and other sites.
 
-## Demo mode and cold starts
+## License
 
-Free-tier backends sleep when idle and can take up to a minute to wake. The dashboard handles this explicitly:
+MIT License. Copyright (c) 2026 Ramitha Chowdary S.
 
-1. It loads bundled `demo_results.json` immediately, so the first paint is never blocked on the network.
-2. In the background it polls `/health` (every 4 s, then every 20 s) and shows a banner while the server wakes.
-3. When the backend responds it switches to **Live** automatically. You can also toggle Demo/Live manually (stored in `localStorage`).
-4. If the API becomes unreachable mid-session, the app falls back to saved results instead of showing an error.
+---
 
-After retraining, refresh the bundled copy with `npm run sync-demo`.
-
-## Getting started
-
-Prerequisites: Python 3.10+, Node.js 20+.
-
-### 1. Python environment (model + backend)
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e "model[dev]" -e "backend[dev]"
-```
-
-### 2. (Optional) Retrain and re-export results
-
-```powershell
-.\.venv\Scripts\python -m scalemind.training.run_experiment            # ~3000 episodes, writes model/artifacts/
-cd frontend; npm run sync-demo; cd ..                                   # refresh the dashboard's demo data
-```
-
-### 3. Run the backend
-
-```powershell
-cd backend
-..\.venv\Scripts\python -m uvicorn app.main:app --port 8000
-```
-
-### 4. Run the frontend
-
-```powershell
-cd frontend
-npm install
-npm run dev          # http://localhost:5173
-```
-
-Open `http://localhost:5173`. With the backend running the header shows **Live backend**; without it, **Demo data**.
-
-## Tests
-
-```powershell
-.\.venv\Scripts\python -m pytest model       # 60 passed
-.\.venv\Scripts\python -m pytest backend     # 17 passed
-cd frontend; npm run build                   # strict TypeScript check + production build
-```
-
-What is covered:
-
-- **Model**: workload generator determinism, intensity scaling, initial backlog, custom duration, Gymnasium `check_env`, reward and queue mechanics, Q-learning updates, save/load, baselines, train/evaluate pipelines, metrics, serialisation.
-- **Backend**: every endpoint, experiment parameters (intensity, duration, start instances, backlog) reaching every controller identically, Q-values and reward breakdown in traces, model persistence/activation/restart reload, incompatible-model rejection, validation errors (422), missing model (503), concurrent training guard (429), CORS, and a consistency test that a live simulation reproduces the saved demo trace for the same seed.
-- **Frontend**: strict `tsc` type-check and production build, plus manual end-to-end checks in demo and live modes.
-
-## Deployment
-
-**Backend (Render, free plan)**: `render.yaml` builds `backend/Dockerfile` from the repo root. Set `SCALEMIND_CORS_ORIGINS` to your frontend's origin. The free plan sleeps when idle; the dashboard's demo mode covers the wake-up time.
-
-```powershell
-docker build -f backend/Dockerfile -t scalemind-api .
-docker run -p 8000:8000 -e SCALEMIND_CORS_ORIGINS=http://localhost:5173 scalemind-api
-```
-
-**Frontend (any static host: Vercel, Netlify, Cloudflare Pages, GitHub Pages)**: root directory `frontend`, build command `npm run build`, output `dist`. Set `VITE_API_URL` to the deployed API URL at build time. Routing uses `HashRouter` and relative asset paths, so no rewrite rules are needed.
-
-## Configuration
-
-| Variable | Where | Default | Purpose |
-| --- | --- | --- | --- |
-| `VITE_API_URL` | frontend (build time) | `http://localhost:8000` | API base URL |
-| `SCALEMIND_CORS_ORIGINS` | backend | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed origins |
-| `SCALEMIND_ARTIFACTS_DIR` | backend | `model/artifacts` | Where `q_table.npz` and results are loaded from |
-| `SCALEMIND_MODELS_DIR` | backend | `model/artifacts/trained` | Where trained models and the active choice are stored |
-| `SCALEMIND_MAX_TRAINING_EPISODES` | backend | `1500` | Cap for live training requests |
-
-## Limitations and future work
-
-- It is a simulation: no instance start-up delay, warm-up, multi-tier services or real traffic traces.
-- Reward weights and bin edges were tuned lightly; other choices shift the trade-offs.
-- The learned policy scales more often than the rule-based baseline; a larger churn penalty or hysteresis could reduce this.
-- The threshold baseline sees only CPU; a baseline using queue length would be a stricter comparison.
-- Future work: provisioning delay, DQN or SARSA variants, replaying real traffic traces, multiple seeds for confidence intervals on training.
+Author: Ramitha Chowdary S.
