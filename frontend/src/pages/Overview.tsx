@@ -14,7 +14,7 @@ import type { OverallRow, Results } from "@/lib/types"
 const LOOP = [
   { icon: Eye, title: "Observe", text: "CPU, traffic level, queue length and instance count" },
   { icon: Sparkles, title: "Decide", text: "Pick the action with the best learned Q-value (ε-greedy while training)" },
-  { icon: Zap, title: "Act", text: "Scale up, scale down or hold, within 1–8 instances" },
+  { icon: Zap, title: "Act", text: "Scale up, scale down or maintain, within 1–8 instances" },
   { icon: Gauge, title: "Reward", text: "Penalise latency, dropped requests, cost and needless scaling" },
 ]
 
@@ -148,8 +148,8 @@ function Content({ results }: { results: Results }) {
           <div className="space-y-1.5 text-muted-foreground">
             <p className="font-medium text-foreground">Read these results honestly</p>
             <p>
-              The agent saves cost and avoids drops compared with the rule-based baseline, but it is not better on
-              every metric: it changes the instance count far more often
+              Compared with the rule-based baseline the agent reaches a similar cost with fewer dropped requests and
+              lower average latency, but it is not better on every metric: it changes the instance count far more often
               {churn ? ` (${churn} scaling events per episode)` : ""}, and the SLA-violation rate is comparable rather
               than clearly better. Part of its advantage comes from richer inputs (queue length and traffic level)
               than the CPU-only threshold rule sees. A peak-sized fixed fleet is the most reliable, at a much higher

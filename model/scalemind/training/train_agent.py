@@ -14,6 +14,11 @@ from scalemind.utils import summarize_episode
 # the evaluation workloads are never seen during training.
 TRAIN_SEED_LIMIT = 1_000_000
 
+# Training covers a range of traffic scales and some episodes start with a
+# backlog, so the policy is not tuned to a single demand level.
+TRAIN_INTENSITY_RANGE = (0.5, 1.5)
+TRAIN_BACKLOG_PROBABILITY = 0.25
+
 
 def train_agent(
     sim_config: SimConfig | None = None,
@@ -37,6 +42,12 @@ def train_agent(
             options={
                 "scenario": scenario,
                 "workload_seed": int(rng.integers(TRAIN_SEED_LIMIT)),
+                "intensity": float(rng.uniform(*TRAIN_INTENSITY_RANGE)),
+                "initial_queue": (
+                    float(rng.uniform(0, sim_config.queue_capacity))
+                    if rng.random() < TRAIN_BACKLOG_PROBABILITY
+                    else 0.0
+                ),
                 # Random starts expose the agent to every instance count.
                 "initial_instances": int(
                     rng.integers(sim_config.min_instances, sim_config.max_instances + 1)

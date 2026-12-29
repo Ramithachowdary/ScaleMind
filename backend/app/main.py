@@ -11,7 +11,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import Settings
 from app.context import load_context
-from app.routers import health, meta, results, simulations, training
+from app.routers import health, meta, models, results, simulations, training
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,10 +33,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
         allow_headers=["*"],
     )
-    for module in (health, meta, results, simulations, training):
+    for module in (health, meta, models, results, simulations, training):
         app.include_router(module.router)
     return app
 

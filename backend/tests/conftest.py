@@ -6,9 +6,10 @@ from app.main import create_app
 
 
 @pytest.fixture(scope="module")
-def client():
-    """Client backed by the real saved model and results."""
-    with TestClient(create_app(Settings())) as test_client:
+def client(tmp_path_factory):
+    """Client backed by the real saved model and results (trained models go to a temp dir)."""
+    settings = Settings(models_dir=tmp_path_factory.mktemp("models"))
+    with TestClient(create_app(settings)) as test_client:
         yield test_client
 
 

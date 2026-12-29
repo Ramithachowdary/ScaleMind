@@ -1,5 +1,6 @@
 import type {
   Meta,
+  ModelSummary,
   Results,
   SimulationRequest,
   SimulationResult,
@@ -55,17 +56,15 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 15000): 
   return (await response.json()) as T
 }
 
-function post<T>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
+function send<T>(method: "POST" | "PUT", path: string, body: unknown, timeoutMs?: number): Promise<T> {
   return request<T>(
     path,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
+    { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
     timeoutMs
   )
 }
+
+const post = <T>(path: string, body: unknown, timeoutMs?: number) => send<T>("POST", path, body, timeoutMs)
 
 export const api = {
   health: () => request<{ status: string; model_loaded: boolean }>("/health", undefined, 5000),
@@ -73,4 +72,6 @@ export const api = {
   results: () => request<Results>("/api/v1/results"),
   simulate: (body: SimulationRequest) => post<SimulationResult>("/api/v1/simulations", body),
   train: (body: TrainingRequest) => post<TrainingResult>("/api/v1/training", body, 180000),
+  activateModel: (model: ModelSummary["id"]) =>
+    send<ModelSummary>("PUT", "/api/v1/models/active", { model }),
 }

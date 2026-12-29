@@ -12,8 +12,16 @@ export interface TraceStep {
   cost: number
   reward: number
   action: number
+  latency_penalty: number
+  dropped_penalty: number
+  cost_penalty: number
+  scaling_penalty: number
   sla_violated: boolean
   scaled: boolean
+  /** Discretised (cpu, demand, queue, instances) observed before the action. */
+  state: number[]
+  /** Q-values [scale down, maintain, scale up]; null for rule-based controllers. */
+  q_values: number[] | null
 }
 
 export interface EpisodeSummary {
@@ -41,7 +49,31 @@ export interface SimulationResult {
   scenario: string
   seed: number
   sla_latency_ms: number
+  intensity: number
+  duration: number
+  initial_instances: number | null
+  initial_queue: number
+  /** Model used by the Q-learning controller. */
+  model: ModelSummary | null
   policies: PolicyRun[]
+}
+
+export interface ModelSummary {
+  id: "bundled" | "trained"
+  label: string
+  trained_episodes: number | null
+  seed: number | null
+  created_at: string | null
+  hyperparameters: AgentConfig | null
+  benchmark: OverallRow[] | null
+}
+
+export interface SimulationLimits {
+  intensity_min: number
+  intensity_max: number
+  duration_min: number
+  duration_max: number
+  duration_default: number
 }
 
 export interface RewardWeights {
@@ -104,6 +136,8 @@ export interface Results {
     episodes: number
     seed: number
     agent: AgentConfig
+    intensity_range?: [number, number]
+    backlog_probability?: number
     curve: CurvePoint[]
   }
   evaluation: {
@@ -124,11 +158,15 @@ export interface Meta {
   config: SimConfig
   model: {
     loaded: boolean
+    id: string | null
     state_shape: number[] | null
     n_states: number | null
     n_actions: number | null
     trained_episodes: number | null
   }
+  models: ModelSummary[]
+  active_model: "bundled" | "trained"
+  limits: SimulationLimits
   max_training_episodes: number
 }
 
@@ -139,12 +177,17 @@ export interface TrainingResult {
   duration_s: number
   curve: CurvePoint[]
   overall: OverallRow[]
+  model: ModelSummary
 }
 
 export interface SimulationRequest {
   scenario: string
   seed: number
   policies: string[]
+  intensity: number
+  duration: number
+  initial_instances: number
+  initial_queue: number
 }
 
 export interface TrainingRequest {

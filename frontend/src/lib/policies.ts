@@ -47,7 +47,7 @@ export function getPolicy(id: string): PolicyStyle {
 
 export const DEFAULT_POLICIES = ["fixed_4", "fixed_8", "threshold", "q_learning"]
 
-export const ACTION_LABELS = ["Scale down", "Hold", "Scale up"] as const
+export const ACTION_LABELS = ["Scale down", "Maintain", "Scale up"] as const
 
 export const SCENARIO_INFO: Record<string, { label: string; description: string }> = {
   stable: { label: "Stable", description: "Steady traffic with small random noise." },

@@ -24,7 +24,7 @@ import {
   GRID_STROKE,
 } from "./chart-kit"
 
-type Row = Record<string, number>
+type Row = Record<string, number | null>
 
 const LATENCY_AXIS_MAX = 1000
 const DEMAND_COLOR = "#38bdf8"
@@ -42,6 +42,8 @@ function buildRows(result: SimulationResult): Row[] {
       row[`${run.name}:latency`] = step.latency_ms
       row[`${run.name}:queue`] = step.queue
       row[`${run.name}:cost`] = cumulativeCost[run.name]
+      // Capacity right after a scaling decision, for the decision markers.
+      row[`${run.name}:mark`] = step.scaled ? step.capacity : null
     }
     return row
   })
@@ -50,8 +52,11 @@ function buildRows(result: SimulationResult): Row[] {
 export function SimulationCharts({
   result,
   cursor,
+  focus,
 }: {
   result: SimulationResult
+  /** Controller whose scaling decisions are marked on the capacity chart. */
+  focus: string
   /** Number of steps revealed so far (for playback). */
   cursor: number
 }) {
@@ -108,7 +113,7 @@ export function SimulationCharts({
     <div className="grid gap-4 xl:grid-cols-2">
       <ChartCard
         title="Traffic vs provisioned capacity"
-        subtitle="Requests per step. A controller wants capacity just above the blue traffic area."
+        subtitle="Requests per step. Capacity should sit just above the blue traffic area; dots mark scaling decisions of the inspected controller."
       >
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={visible} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
@@ -127,6 +132,15 @@ export function SimulationCharts({
               isAnimationActive={false}
             />
             {lines("capacity", true)}
+            <Line
+              dataKey={`${focus}:mark`}
+              name="Scaling decision"
+              stroke="none"
+              dot={{ r: 3.5, fill: getPolicy(focus).color, stroke: "#080d19", strokeWidth: 1 }}
+              activeDot={false}
+              legendType="none"
+              isAnimationActive={false}
+            />
           </ComposedChart>
         </ResponsiveContainer>
       </ChartCard>

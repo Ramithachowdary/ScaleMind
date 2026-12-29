@@ -82,7 +82,7 @@ function Content({ results }: { results: Results }) {
             ],
             [
               "Actions",
-              `Scale down (−1), hold, scale up (+1), clipped to ${config.min_instances}–${config.max_instances} instances.`,
+              `Scale down (−1), maintain, scale up (+1), clipped to ${config.min_instances}–${config.max_instances} instances.`,
             ],
             [
               "Transition",
@@ -124,10 +124,11 @@ latency_penalty = min(${reward.max_latency_penalty}, max(0, (latency − ${confi
           </li>
           <li>
             <strong className="text-foreground">Exploration:</strong> ε-greedy with decay. Training episodes also start
-            from a random instance count so the agent sees every part of the state space.
+            from a random instance count, a random traffic scale (0.5–1.5× the scenario) and, in a quarter of episodes, a
+            starting backlog, so the agent is not tuned to one demand level.
           </li>
           <li>
-            <strong className="text-foreground">Never-visited states</strong> default to &quot;hold&quot; at decision
+            <strong className="text-foreground">Never-visited states</strong> default to &quot;maintain&quot; at decision
             time, a safe fallback.
           </li>
           <li>

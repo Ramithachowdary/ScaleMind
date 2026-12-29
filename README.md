@@ -54,7 +54,7 @@ Scaling is a **sequential decision problem with delayed consequences**: adding a
 - **Live training**: train a fresh agent from the browser and compare it with the baselines.
 - **Demo mode**: the dashboard works with no backend using bundled saved results, and switches to live automatically when the backend becomes reachable (built for free-tier cold starts).
 - **No database**: trained model (`.npz`) and results (JSON/CSV) are plain files.
-- **Tested**: 46 model tests, 11 API tests, strict TypeScript build.
+- **Tested**: 60 model tests, 17 API tests, strict TypeScript build.
 
 ## Architecture
 
@@ -88,7 +88,7 @@ ScaleMind/
 │   │   ├── training/             train_agent, evaluate_agent, run_experiment (CLI)
 │   │   ├── utils/                metrics.py, serialization.py
 │   │   └── policy.py             Interface shared by every controller
-│   ├── tests/                    Mirrors the package layout (46 tests)
+│   ├── tests/                    Mirrors the package layout (60 tests)
 │   ├── artifacts/                q_table.npz and results/ (demo_results.json, CSVs)
 │   └── pyproject.toml
 ├── backend/                      FastAPI service
@@ -99,7 +99,7 @@ ScaleMind/
 │   │   ├── schemas.py            Pydantic request/response models
 │   │   ├── routers/              health, meta, results, simulations, training
 │   │   └── services/             simulation.py, training.py
-│   ├── tests/                    API tests (11 tests)
+│   ├── tests/                    API tests (17 tests)
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── frontend/                     React + Vite + TypeScript dashboard
@@ -168,8 +168,9 @@ Q(s, a) ← Q(s, a) + α · ( r + γ · max_a' Q(s', a') − Q(s, a) )
 | Discount γ | 0.95 |
 | Exploration ε | 1.0 → 0.05 (× 0.995 per episode) |
 | Training episodes | 3000 |
+| Training workloads | random scenario, traffic scale 0.5–1.5×, random start fleet, backlog in 25% of episodes |
 
-- **ε-greedy exploration** with decay; training episodes start from a random instance count so all of the state space gets visited.
+- **ε-greedy exploration** with decay; training episodes start from a random instance count, a random traffic scale (0.5–1.5×) and, in 25% of episodes, an initial backlog, so the agent is not tuned to a single demand level.
 - **Tie-breaking**: never-visited states default to *hold*, a safe fallback.
 - **Reproducibility**: all workloads and agents are seeded.
 
@@ -197,19 +198,19 @@ A deliberately simple, documented model (not a measurement of any real cloud):
 
 ## Results
 
-Overall means across all scenarios (3000 training episodes):
+Overall means across all scenarios (3000 training episodes, default conditions: 200 steps, 1.0× traffic, 2 starting instances, empty queue):
 
 | Controller | Total reward | Avg latency | SLA violations | Cost | Dropped | Scaling events |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed 4 | −509.5 | 742 ms | 41.7% | 800 | 4,848 | 0.0 |
-| Fixed 8 | −200.9 | 94 ms | **1.8%** | 1,600 | **0** | 0.0 |
-| Threshold | −196.5 | 190 ms | 6.8% | 1,116 | 352 | 12.4 |
-| **ScaleMind (Q-learning)** | **−170.5** | 177 ms | 8.1% | 994 | 110 | 35.1 |
+| Fixed 4 | −509.5 | 742 ms | 41.7% | **800** | 4,848 | **0.0** |
+| Fixed 8 | −200.9 | 94 ms | **1.8%** | 1,600 | **0** | **0.0** |
+| Threshold | −196.5 | 190 ms | **6.8%** | 1,116 | 352 | 12.4 |
+| **ScaleMind (Q-learning)** | **−189.5** | 158 ms | 8.0% | 1,114 | 71 | 43.5 |
 
 **Honest reading**:
 
-- Best reward overall. About 11% cheaper and 69% fewer dropped requests than the threshold autoscaler, and about 38% cheaper than peak-size fixed provisioning.
-- It is **not better on every metric**: SLA violations are slightly worse than the threshold baseline, and it changes the fleet size about three times as often.
+- Best reward overall. At about the same cost as the threshold autoscaler it drops ~80% fewer requests and has ~17% lower average latency; it is ~30% cheaper than peak-size fixed provisioning.
+- It is **not better on every metric**: SLA violations are slightly worse than the threshold baseline, and it changes the fleet size about three to four times as often (some of that flapping is visible in the Simulator's decision inspector).
 - The agent observes queue and traffic level while the threshold baseline sees only CPU, so part of the gap reflects richer inputs, not only learning.
 - Everything is measured in a simulator with the assumptions above.
 
@@ -222,10 +223,14 @@ Interactive docs: `http://localhost:8000/docs`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Liveness and whether model/results are loaded (used for cold-start polling) |
-| GET | `/api/v1/meta` | Scenarios, policies, simulator config, model info, training limits |
+| GET | `/api/v1/meta` | Scenarios, policies, simulator config, active model, available models, experiment limits |
 | GET | `/api/v1/results` | Saved evaluation summary and training curve (no traces) |
-| POST | `/api/v1/simulations` | Run chosen policies on a scenario and seed, return per-step traces and summaries |
-| POST | `/api/v1/training` | Train a fresh agent (bounded episodes), benchmark it, return curve and results |
+| POST | `/api/v1/simulations` | Run chosen policies on one workload (`scenario`, `seed`, `intensity` 0.5–1.5, `duration` 20–500, `initial_instances` 1–8, `initial_queue` 0–1000); returns per-step traces (state, Q-values, reward breakdown) and summaries |
+| POST | `/api/v1/training` | Train a fresh agent (bounded episodes), benchmark it, **save it as the latest trained model**, return curve and results |
+| GET | `/api/v1/models` | Bundled model and latest trained model |
+| PUT | `/api/v1/models/active` | Choose which model the simulator's Q-learning controller uses (`bundled` or `trained`) |
+
+Trained models are stored as files under `model/artifacts/trained/` (`trained_model.npz`, `trained_model.json` with episodes, seed, hyperparameters and simulator config, and `active.json`). The bundled `q_table.npz` is never overwritten, and a saved model is ignored on startup if it was trained under a different simulator configuration.
 
 Error handling: invalid input returns `422`, a missing model returns `503`, and a second concurrent training request returns `429` (training is serialised so a free server cannot be overloaded).
 
@@ -234,10 +239,22 @@ Error handling: invalid input returns `422`, a missing model returns `503`, and 
 | Page | What it shows |
 | --- | --- |
 | Overview | Headline results versus the threshold baseline, cost-versus-reliability scatter, results table |
-| Simulator | Pick a scenario and seed, replay all controllers side by side (capacity vs traffic, latency vs SLA, queue, cost), playback scrubber, the agent's decision log |
-| Training | Reward, SLA, dropped-request and exploration curves from the saved run; hyperparameters; live training form |
+| Simulator | Experiment lab (see below) |
+| Training | Model list (bundled / trained, which is active), curves from the bundled model, hyperparameters, live training that saves a new model |
 | Benchmarks | Metric selector with per-scenario bars; full metrics table by scenario |
 | Method | Problem, MDP, reward, algorithm, simulator assumptions, baselines, limitations |
+
+### Simulator workflow
+
+1. **Choose a preset** (Traffic Spike, Overprovisioned, Queue Pressure, Periodic Traffic) or set the controls yourself: scenario, traffic intensity (0.5–1.5×), duration, workload seed, starting instances (1–8) and initial request backlog (0–queue limit). Simulator assumptions (capacity per instance, instance range, queue capacity, SLA target, cost per instance) are shown read-only: the agent was trained under exactly these.
+2. **Run Experiment.** Every selected controller gets the same workload, duration and initial backlog. Threshold and ScaleMind start from the chosen instance count; Fixed-N keeps its own size. All metrics are computed by the Python simulator.
+3. **Play back** with play/pause, previous/next step, reset, restart, a timeline slider and 0.5×/1×/2×/4× speed. Metric cards show incoming requests, instances, CPU, queue, response time and cost at the current step.
+4. **Inspect decisions** for any controller at the current step: the discretised state observed, the three Q-values from the actual Q-table (scale down / maintain / scale up, not probabilities), the selected action, resulting instances, CPU, queue and latency, and the reward split into latency, dropped, cost and scaling penalties. Rule-based controllers show "Not applicable" for Q-values.
+5. **Compare** the episode: total cost, average and P95 latency, SLA violations, dropped requests, average CPU, scaling events, total reward.
+
+The header strip shows **Demo mode** (saved results, only the scenario can change) or **Backend simulation** (computed by the Python simulator; still a simulation, not real cloud monitoring), plus which Q-learning model is in use.
+
+**Training to simulation**: Training → *Train live* → the new model is saved and listed → *Use in Simulator* → run custom workloads on the Simulator page with that model → compare with Fixed and Threshold.
 
 The UI is responsive (desktop sidebar, mobile top navigation) and dark-themed.
 
@@ -290,15 +307,15 @@ Open `http://localhost:5173`. With the backend running the header shows **Live b
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python -m pytest model       # 46 passed
-.\.venv\Scripts\python -m pytest backend     # 11 passed
+.\.venv\Scripts\python -m pytest model       # 60 passed
+.\.venv\Scripts\python -m pytest backend     # 17 passed
 cd frontend; npm run build                   # strict TypeScript check + production build
 ```
 
 What is covered:
 
-- **Model**: workload generator determinism and shape, Gymnasium `check_env`, reward and queue mechanics, Q-learning updates, save/load, baselines, train/evaluate pipelines, metrics, serialisation.
-- **Backend**: every endpoint, validation errors (422), missing model (503), concurrent training guard (429), CORS, and a consistency test that a live simulation reproduces the saved demo trace for the same seed.
+- **Model**: workload generator determinism, intensity scaling, initial backlog, custom duration, Gymnasium `check_env`, reward and queue mechanics, Q-learning updates, save/load, baselines, train/evaluate pipelines, metrics, serialisation.
+- **Backend**: every endpoint, experiment parameters (intensity, duration, start instances, backlog) reaching every controller identically, Q-values and reward breakdown in traces, model persistence/activation/restart reload, incompatible-model rejection, validation errors (422), missing model (503), concurrent training guard (429), CORS, and a consistency test that a live simulation reproduces the saved demo trace for the same seed.
 - **Frontend**: strict `tsc` type-check and production build, plus manual end-to-end checks in demo and live modes.
 
 ## Deployment
@@ -319,6 +336,7 @@ docker run -p 8000:8000 -e SCALEMIND_CORS_ORIGINS=http://localhost:5173 scalemin
 | `VITE_API_URL` | frontend (build time) | `http://localhost:8000` | API base URL |
 | `SCALEMIND_CORS_ORIGINS` | backend | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed origins |
 | `SCALEMIND_ARTIFACTS_DIR` | backend | `model/artifacts` | Where `q_table.npz` and results are loaded from |
+| `SCALEMIND_MODELS_DIR` | backend | `model/artifacts/trained` | Where trained models and the active choice are stored |
 | `SCALEMIND_MAX_TRAINING_EPISODES` | backend | `1500` | Cap for live training requests |
 
 ## Limitations and future work

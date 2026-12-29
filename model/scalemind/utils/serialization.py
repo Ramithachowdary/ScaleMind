@@ -23,6 +23,10 @@ TRACE_FIELDS: tuple[tuple[str, int], ...] = (
     ("dropped", 1),
     ("cost", 1),
     ("reward", 3),
+    ("latency_penalty", 3),
+    ("dropped_penalty", 3),
+    ("cost_penalty", 3),
+    ("scaling_penalty", 3),
     ("action", 0),
 )
 _BOOL_FIELDS = ("sla_violated", "scaled")
@@ -38,6 +42,9 @@ def compact_trace(trace: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             record[name] = int(value) if decimals == 0 else round(float(value), decimals)
         for name in _BOOL_FIELDS:
             record[name] = bool(row[name])
+        record["state"] = [int(level) for level in row["state"]]
+        q_values = row["q_values"]
+        record["q_values"] = None if q_values is None else [round(float(v), 3) for v in q_values]
         records.append(record)
     return records
 

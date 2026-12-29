@@ -1,10 +1,12 @@
 import { useState } from "react"
-import { Brain, Loader2, Timer } from "lucide-react"
+import { Brain, CheckCircle2, Loader2, Timer } from "lucide-react"
+import { Link } from "react-router-dom"
 
 import { TrainingCharts } from "@/components/charts/TrainingCharts"
 import { ComparisonTable } from "@/components/common/ComparisonTable"
 import { PageHeader } from "@/components/common/PageHeader"
 import { ResultsGate } from "@/components/common/ResultsGate"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -12,7 +14,7 @@ import { Slider } from "@/components/ui/slider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, NetworkError, api } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
-import type { AgentConfig, Results, SimConfig, TrainingResult } from "@/lib/types"
+import type { AgentConfig, ModelSummary, Results, SimConfig, TrainingResult } from "@/lib/types"
 import { useBackend } from "@/state/backend"
 
 const DEFAULT_LIVE_EPISODES = 500
@@ -29,6 +31,84 @@ function stateCount(config: SimConfig): number {
 /** Episodes until epsilon decays from its start value to its floor. */
 function episodesToFloor(agent: AgentConfig): number {
   return Math.ceil(Math.log(agent.epsilon_min / agent.epsilon_start) / Math.log(agent.epsilon_decay))
+}
+
+/** Activates a model for the simulator and refreshes the model list. */
+function useActivateModel() {
+  const { refreshMeta, reportOffline } = useBackend()
+  const [pending, setPending] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const activate = async (id: ModelSummary["id"]) => {
+    setPending(id)
+    setError(null)
+    try {
+      await api.activateModel(id)
+      await refreshMeta()
+    } catch (cause) {
+      if (cause instanceof NetworkError) reportOffline()
+      setError(cause instanceof Error ? cause.message : "Could not change the active model.")
+    } finally {
+      setPending(null)
+    }
+  }
+  return { activate, pending, error }
+}
+
+function ModelCard() {
+  const { meta } = useBackend()
+  const { activate, pending, error } = useActivateModel()
+  if (!meta || meta.models.length === 0) return null
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="text-sm">Models available to the Simulator</CardTitle>
+        <CardDescription className="text-xs">
+          The Simulator's Q-learning controller uses the active model. The bundled model is never overwritten; a
+          newly trained model is saved separately and survives backend restarts.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {meta.models.map((model) => {
+          const active = meta.active_model === model.id
+          return (
+            <div
+              key={model.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/40 px-3 py-2.5"
+            >
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  {model.label}
+                  {active && <Badge className="bg-primary/15 text-primary">Active</Badge>}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {model.trained_episodes?.toLocaleString("en-US") ?? "?"} episodes · seed {model.seed ?? "?"}
+                  {model.created_at ? ` · saved ${new Date(model.created_at).toLocaleString()}` : ""}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {!active && (
+                  <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => void activate(model.id)}>
+                    {pending === model.id && <Loader2 className="animate-spin" />}
+                    Use in Simulator
+                  </Button>
+                )}
+                {active && (
+                  <Button size="sm" variant="outline" asChild>
+                    <Link to="/simulator">Open Simulator</Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )
+        })}
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
@@ -48,7 +128,7 @@ function Hyperparameters({ agent, episodes }: { agent: AgentConfig; episodes: nu
     ["Exploration ε (start)", String(agent.epsilon_start), "Initially every action is random."],
     ["Exploration ε (floor)", String(agent.epsilon_min), "Exploration never drops below this value during training."],
     ["ε decay per episode", String(agent.epsilon_decay), "Multiplied into ε after every episode."],
-    ["Training episodes", formatNumber(episodes), "Each episode replays one random workload from scratch."],
+    ["Training episodes", formatNumber(episodes), "Each episode draws a random scenario, traffic scale (0.5–1.5×) and sometimes a starting backlog."],
   ]
   return (
     <Card className="gap-3">
@@ -72,7 +152,7 @@ function Hyperparameters({ agent, episodes }: { agent: AgentConfig; episodes: nu
 }
 
 function LiveTraining({ results }: { results: Results }) {
-  const { mode, meta, reportOffline } = useBackend()
+  const { mode, meta, reportOffline, refreshMeta } = useBackend()
   const max = meta?.max_training_episodes ?? 1500
   const [episodes, setEpisodes] = useState(DEFAULT_LIVE_EPISODES)
   const [seed, setSeed] = useState(7)
@@ -88,6 +168,7 @@ function LiveTraining({ results }: { results: Results }) {
     setError(null)
     try {
       setOutcome(await api.train({ episodes: chosen, seed, eval_seeds: 5 }))
+      await refreshMeta().catch(() => undefined)
     } catch (cause) {
       if (cause instanceof NetworkError) {
         reportOffline()
@@ -184,6 +265,17 @@ function LiveTraining({ results }: { results: Results }) {
               hint="unseen workloads per scenario × scenarios"
             />
           </div>
+          <Card className="gap-2 border-primary/40 bg-primary/5">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <CheckCircle2 className="size-4 text-primary" /> Saved as the latest trained model
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Stored separately from the bundled model, so it also survives a backend restart. Activate it in the
+                list above to run custom workloads with it in the Simulator.
+              </CardDescription>
+            </CardHeader>
+          </Card>
           <TrainingCharts curve={outcome.curve} threshold={threshold ?? savedThreshold} />
           <Card className="gap-3">
             <CardHeader>
@@ -204,6 +296,7 @@ function LiveTraining({ results }: { results: Results }) {
 }
 
 function Content({ results }: { results: Results }) {
+  const { mode } = useBackend()
   const { training, config, evaluation } = results
   const last = training.curve[training.curve.length - 1]
   const threshold = evaluation.overall.find((row) => row.policy === "threshold")
@@ -217,9 +310,11 @@ function Content({ results }: { results: Results }) {
         description="See how the agent improves with experience: starting from random decisions, it updates its Q-table after every step and gradually trusts what it has learned."
       />
 
+      {mode === "live" && <ModelCard />}
+
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="saved">Saved model</TabsTrigger>
+          <TabsTrigger value="saved">Bundled model</TabsTrigger>
           <TabsTrigger value="live">Live training</TabsTrigger>
         </TabsList>
 

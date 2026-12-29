@@ -20,6 +20,9 @@ def test_meta_describes_setup(client):
     assert body["model"]["n_states"] == 640
     assert body["model"]["n_actions"] == 3
     assert body["model"]["trained_episodes"] == 3000
+    assert body["model"]["id"] == "bundled" and body["active_model"] == "bundled"
+    assert [m["id"] for m in body["models"]] == ["bundled"]
+    assert body["limits"]["intensity_min"] == 0.5 and body["limits"]["duration_max"] == 500
 
 
 def test_results_exclude_traces_but_include_benchmarks(client):
@@ -79,7 +82,8 @@ def test_missing_model_and_results_degrade_gracefully(empty_client):
     health = empty_client.get("/health").json()
     assert health["model_loaded"] is False and health["results_loaded"] is False
     assert empty_client.get("/api/v1/meta").json()["model"] == {
-        "loaded": False, "state_shape": None, "n_states": None, "n_actions": None, "trained_episodes": None,
+        "loaded": False, "id": None, "state_shape": None, "n_states": None, "n_actions": None,
+        "trained_episodes": None,
     }
     assert empty_client.get("/api/v1/results").status_code == 404
     unavailable = empty_client.post("/api/v1/simulations", json={"policies": ["q_learning"]})
@@ -116,3 +120,104 @@ def test_cors_allows_configured_origin_only(client):
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
     blocked = client.get("/health", headers={"Origin": "http://evil.example"})
     assert "access-control-allow-origin" not in blocked.headers
+
+
+# ----------------------------------------------------------- experiment lab
+
+
+def _simulate(client, **payload):
+    return client.post("/api/v1/simulations", json={"seed": EVAL_SEED, **payload})
+
+
+def test_experiment_parameters_reach_the_environment_for_every_policy(client):
+    plain = _simulate(client, scenario="periodic", policies=["fixed_4", "threshold"], duration=80).json()
+    loud = _simulate(
+        client, scenario="periodic", policies=["fixed_4", "threshold"],
+        intensity=1.5, duration=80, initial_instances=6, initial_queue=400,
+    ).json()
+    assert (loud["intensity"], loud["duration"], loud["initial_instances"], loud["initial_queue"]) == (1.5, 80, 6, 400)
+    for run in loud["policies"]:
+        assert len(run["trace"]) == 80
+    demand = lambda body: [s["demand"] for s in body["policies"][0]["trace"]]  # noqa: E731
+    assert all(abs(b - a * 1.5) < 0.2 for a, b in zip(demand(plain), demand(loud)))
+    assert demand(loud) == [s["demand"] for s in loud["policies"][1]["trace"]]
+    fixed, threshold = loud["policies"]
+    assert fixed["trace"][0]["instances"] == 4  # fixed-N keeps its own size
+    assert threshold["trace"][0]["instances"] in (5, 6, 7)  # starts from the selected size
+    # 400 backlog is processed by the environment: fixed_4 (400/step) clears it with 1.5x traffic queued.
+    assert fixed["trace"][0]["queue"] > 0
+
+
+def test_trace_exposes_q_values_state_and_reward_breakdown(client):
+    body = _simulate(client, scenario="spike", policies=["threshold", "q_learning"]).json()
+    rule, learned = body["policies"]
+    assert all(step["q_values"] is None for step in rule["trace"])
+    agent = client.app.state.ctx.active_agent
+    for step in learned["trace"][:20]:
+        assert len(step["q_values"]) == 3 and len(step["state"]) == 4
+        assert step["q_values"] == [round(float(v), 3) for v in agent.q_table[tuple(step["state"])]]
+        parts = step["latency_penalty"] + step["dropped_penalty"] + step["cost_penalty"] + step["scaling_penalty"]
+        assert abs(step["reward"] + parts) < 0.005
+    assert body["model"]["id"] == "bundled"
+
+
+def test_experiment_validation_errors(client):
+    for payload in (
+        {"intensity": 0.1}, {"intensity": 2.0}, {"duration": 5}, {"duration": 5000},
+        {"initial_instances": 0}, {"initial_instances": 9},
+        {"initial_queue": -1}, {"initial_queue": 1001},
+    ):
+        assert _simulate(client, **payload).status_code == 422, payload
+    assert _simulate(client, initial_queue=1000, initial_instances=8, duration=20, intensity=0.5).status_code == 200
+
+
+def test_training_saves_separate_model_and_activation_switches_simulator(client):
+    ctx = client.app.state.ctx
+    bundled_q = ctx.agent.q_table.copy()
+    trained = client.post("/api/v1/training", json={"episodes": 60, "seed": 3, "eval_seeds": 1}).json()
+    assert trained["model"]["id"] == "trained" and trained["model"]["trained_episodes"] == 60
+    assert trained["model"]["seed"] == 3 and trained["model"]["hyperparameters"]["alpha"] == 0.1
+    store = ctx.settings.trained_models_dir
+    assert (store / "trained_model.npz").exists() and (store / "trained_model.json").exists()
+    assert (ctx.agent.q_table == bundled_q).all()  # bundled model untouched
+    assert not (ctx.settings.trained_models_dir == ctx.settings.artifacts_dir)
+
+    # Saved but not active until the user activates it.
+    assert client.get("/api/v1/meta").json()["active_model"] == "bundled"
+    before = _simulate(client, scenario="spike", policies=["q_learning"]).json()
+    assert before["model"]["id"] == "bundled"
+
+    assert client.put("/api/v1/models/active", json={"model": "trained"}).json()["id"] == "trained"
+    meta = client.get("/api/v1/meta").json()
+    assert meta["active_model"] == "trained" and [m["id"] for m in meta["models"]] == ["bundled", "trained"]
+    after = _simulate(client, scenario="spike", policies=["q_learning"]).json()
+    assert after["model"]["id"] == "trained" and after["model"]["trained_episodes"] == 60
+    assert after["policies"][0]["trace"] != before["policies"][0]["trace"]
+
+    # A restarted backend reloads the trained model and the active choice.
+    with TestClient(create_app(ctx.settings)) as restarted:
+        reloaded = restarted.get("/api/v1/meta").json()
+        assert reloaded["active_model"] == "trained"
+        assert restarted.app.state.ctx.trained_agent is not None
+        assert (restarted.app.state.ctx.trained_agent.q_table == ctx.trained_agent.q_table).all()
+
+    assert client.put("/api/v1/models/active", json={"model": "bundled"}).json()["id"] == "bundled"
+    assert client.put("/api/v1/models/active", json={"model": "nope"}).status_code == 422
+
+
+def test_activating_missing_trained_model_is_404(tmp_path):
+    with TestClient(create_app(Settings(models_dir=tmp_path))) as fresh:
+        assert fresh.put("/api/v1/models/active", json={"model": "trained"}).status_code == 404
+
+
+def test_trained_model_from_a_different_environment_is_ignored(tmp_path):
+    import json
+
+    with TestClient(create_app(Settings(models_dir=tmp_path))) as first:
+        first.post("/api/v1/training", json={"episodes": 50, "eval_seeds": 1})
+    info_path = tmp_path / "trained_model.json"
+    info = json.loads(info_path.read_text())
+    info["environment"]["capacity_per_instance"] = 55.0
+    info_path.write_text(json.dumps(info))
+    with TestClient(create_app(Settings(models_dir=tmp_path))) as second:
+        assert second.app.state.ctx.trained_agent is None

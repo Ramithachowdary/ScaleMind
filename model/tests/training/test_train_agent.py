@@ -17,8 +17,8 @@ def test_training_is_reproducible_and_logs_history():
 def test_agent_learns_to_scale_up_when_overloaded():
     """Sanity check on the real environment: one instance facing heavy, steady
     load should learn that scaling up beats maintaining."""
-    agent, history = train_agent(SimConfig(episode_length=60), episodes=150, seed=1)
+    agent, history = train_agent(SimConfig(episode_length=60), episodes=400, seed=1)
     env = CloudAutoscalingEnv(SimConfig(episode_length=30))
     obs, _ = env.reset(options={"workload": [600.0] * 30, "initial_instances": 1})
     assert agent.select_action(obs, greedy=True) == Action.SCALE_UP
-    assert len(history) == 150
+    assert len(history) == 400

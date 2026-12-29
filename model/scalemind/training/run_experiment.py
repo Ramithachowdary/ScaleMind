@@ -23,7 +23,11 @@ from scalemind.agent import QLearningConfig, QLearningPolicy
 from scalemind.baselines import FixedAutoscaler, ThresholdAutoscaler
 from scalemind.environment import SCENARIOS, SimConfig
 from scalemind.training.evaluate_agent import EVAL_SEED_START, evaluate
-from scalemind.training.train_agent import train_agent
+from scalemind.training.train_agent import (
+    TRAIN_BACKLOG_PROBABILITY,
+    TRAIN_INTENSITY_RANGE,
+    train_agent,
+)
 from scalemind.utils.serialization import compact_trace, training_curve
 
 ARTIFACTS_DIR = Path(__file__).resolve().parents[2] / "artifacts"
@@ -78,6 +82,8 @@ def main() -> None:
             "episodes": args.episodes,
             "seed": args.seed,
             "agent": agent_config.__dict__,
+            "intensity_range": list(TRAIN_INTENSITY_RANGE),
+            "backlog_probability": TRAIN_BACKLOG_PROBABILITY,
             "curve": training_curve(history),
         },
         "evaluation": {

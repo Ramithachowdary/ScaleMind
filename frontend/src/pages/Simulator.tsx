@@ -1,26 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowDown, ArrowUp, Info, Loader2, Pause, Play, RotateCcw, Shuffle, SkipForward } from "lucide-react"
+import { ArrowDown, ArrowUp, Cpu, FlaskConical, Info, Server } from "lucide-react"
+import { Link } from "react-router-dom"
 
 import { PolicyLegend } from "@/components/charts/chart-kit"
 import { SimulationCharts } from "@/components/charts/SimulationCharts"
 import { ComparisonTable } from "@/components/common/ComparisonTable"
 import { PageHeader } from "@/components/common/PageHeader"
 import { ResultsGate } from "@/components/common/ResultsGate"
-import { Button } from "@/components/ui/button"
+import { DecisionInspector } from "@/components/simulator/DecisionInspector"
+import { ExperimentPanel } from "@/components/simulator/ExperimentPanel"
+import { PlaybackBar, type Speed } from "@/components/simulator/PlaybackBar"
+import {
+  DEFAULT_EXPERIMENT,
+  DEFAULT_LIMITS,
+  FIRST_UNSEEN_SEED,
+  type Experiment,
+  type Preset,
+} from "@/components/simulator/presets"
+import { StepMetrics } from "@/components/simulator/StepMetrics"
+import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Slider } from "@/components/ui/slider"
+import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError, NetworkError, api } from "@/lib/api"
-import { ACTION_LABELS, DEFAULT_POLICIES, SCENARIO_INFO, getPolicy, scenarioLabel } from "@/lib/policies"
+import { ACTION_LABELS, DEFAULT_POLICIES, getPolicy, scenarioLabel } from "@/lib/policies"
 import { summarizeTrace } from "@/lib/summary"
-import type { Results, SimulationResult } from "@/lib/types"
+import type { ModelSummary, Results, SimulationResult } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useBackend } from "@/state/backend"
 
-const PLAYBACK_INTERVAL_MS = 35
-const FIRST_UNSEEN_SEED = 1_000_000
+const BASE_STEP_MS = 150
 
+/** The saved evaluation run bundled with the app (demo mode and offline fallback). */
 function savedRun(demo: Results, scenario: string, policies: string[]): SimulationResult {
   const traces = demo.evaluation.traces?.[scenario]
   if (!traces) throw new Error("Saved demo traces are not available for this scenario.")
@@ -31,30 +41,78 @@ function savedRun(demo: Results, scenario: string, policies: string[]): Simulati
     scenario,
     seed: demo.evaluation.trace_seed,
     sla_latency_ms: demo.config.sla_latency_ms,
+    intensity: 1,
+    duration: runs[0]?.trace.length ?? demo.config.episode_length,
+    initial_instances: demo.config.initial_instances,
+    initial_queue: 0,
+    model: null,
     policies: runs,
   }
 }
 
-function DecisionLog({ result, cursor }: { result: SimulationResult; cursor: number }) {
-  const run = result.policies.find((p) => p.name === "q_learning") ?? result.policies[0]
+function ModeStrip({ live, model }: { live: boolean; model: ModelSummary | null }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/60 px-4 py-2.5 text-xs">
+      {live ? (
+        <span className="flex items-center gap-2">
+          <Badge variant="outline" className="border-primary/40 text-primary">
+            <Server className="size-3" /> Backend simulation
+          </Badge>
+          <span className="text-muted-foreground">
+            Computed by the Python simulator. This is a simulated environment, not real cloud monitoring.
+          </span>
+        </span>
+      ) : (
+        <span className="flex items-center gap-2">
+          <Badge variant="outline" className="border-warning/50 text-warning">
+            <FlaskConical className="size-3" /> Demo mode
+          </Badge>
+          <span className="text-muted-foreground">
+            Replaying results saved with the app. Start the backend to run custom experiments.
+          </span>
+        </span>
+      )}
+      <span className="flex items-center gap-2 sm:ml-auto">
+        <Cpu className="size-3.5 text-muted-foreground" />
+        {model ? (
+          <span>
+            <span className="text-muted-foreground">Q-learning model:</span>{" "}
+            <span className="font-medium">{model.label}</span>
+            <span className="text-muted-foreground">
+              {model.trained_episodes ? ` · ${model.trained_episodes.toLocaleString("en-US")} episodes` : ""}
+              {model.seed !== null ? ` · seed ${model.seed}` : ""}
+            </span>{" "}
+            <Link to="/training" className="text-primary underline-offset-4 hover:underline">
+              change
+            </Link>
+          </span>
+        ) : (
+          <span className="text-muted-foreground">Q-learning model: bundled (saved results)</span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+function DecisionLog({ result, cursor, policy }: { result: SimulationResult; cursor: number; policy: string }) {
+  const run = result.policies.find((p) => p.name === policy) ?? result.policies[0]
   const events = useMemo(
     () => run.trace.slice(0, cursor).filter((step) => step.scaled).slice(-12).reverse(),
     [run, cursor]
   )
-  const policy = getPolicy(run.name)
   return (
     <Card className="gap-3">
       <CardHeader>
-        <CardTitle className="text-sm">Decision log · {policy.short}</CardTitle>
+        <CardTitle className="text-sm">Scaling log · {getPolicy(run.name).short}</CardTitle>
         <CardDescription className="text-xs">
-          Most recent scaling actions up to the current step (state shown is after the action).
+          Most recent scaling actions up to the current step (metrics shown are after the action).
         </CardDescription>
       </CardHeader>
       <CardContent>
         {events.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">No scaling actions yet.</p>
         ) : (
-          <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1" aria-live="off">
+          <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
             {events.map((step) => {
               const up = step.action === 2
               return (
@@ -63,19 +121,13 @@ function DecisionLog({ result, cursor }: { result: SimulationResult; cursor: num
                   className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-background/40 px-3 py-2 text-xs"
                 >
                   <span className="tabular w-14 font-mono text-muted-foreground">t={step.step}</span>
-                  <span
-                    className={cn(
-                      "flex w-24 items-center gap-1 font-medium",
-                      up ? "text-primary" : "text-sky-400"
-                    )}
-                  >
+                  <span className={cn("flex w-24 items-center gap-1 font-medium", up ? "text-primary" : "text-sky-400")}>
                     {up ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />}
                     {ACTION_LABELS[step.action]}
                   </span>
                   <span className="tabular text-foreground">{step.instances} instances</span>
                   <span className="tabular text-muted-foreground">
-                    CPU {Math.round(step.cpu * 100)}% · queue {Math.round(step.queue)} ·{" "}
-                    {Math.round(step.latency_ms)} ms
+                    CPU {Math.round(step.cpu * 100)}% · queue {Math.round(step.queue)} · {Math.round(step.latency_ms)} ms
                   </span>
                 </li>
               )
@@ -88,56 +140,67 @@ function DecisionLog({ result, cursor }: { result: SimulationResult; cursor: num
 }
 
 function Content({ results }: { results: Results }) {
-  const { mode, demo, reportOffline } = useBackend()
-  const [scenario, setScenario] = useState("spike")
-  const [seed, setSeed] = useState(FIRST_UNSEEN_SEED)
+  const { mode, demo, meta, reportOffline } = useBackend()
+  const live = mode === "live"
+  const limits = meta?.limits ?? DEFAULT_LIMITS
+  const activeModel = meta?.models.find((m) => m.id === meta.active_model) ?? null
+
+  const [experiment, setExperiment] = useState<Experiment>(DEFAULT_EXPERIMENT)
   const [policies, setPolicies] = useState<string[]>(DEFAULT_POLICIES)
   const [result, setResult] = useState<SimulationResult | null>(null)
-  const [cursor, setCursor] = useState(0)
+  const [step, setStep] = useState(1)
   const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState<Speed>(1)
+  const [inspected, setInspected] = useState("q_learning")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const total = result?.policies[0]?.trace.length ?? 0
-  const live = mode === "live"
 
   const run = useCallback(
-    async (overrides?: { seed?: number }) => {
+    async (override?: Partial<Experiment>) => {
+      const exp = { ...experiment, ...override }
       setLoading(true)
       setError(null)
       setNotice(null)
-      const runSeed = overrides?.seed ?? seed
       try {
         let next: SimulationResult
         if (live) {
           try {
-            next = await api.simulate({ scenario, seed: runSeed, policies })
+            next = await api.simulate({
+              scenario: exp.scenario,
+              seed: exp.seed,
+              policies,
+              intensity: exp.intensity,
+              duration: exp.duration,
+              initial_instances: exp.initialInstances,
+              initial_queue: exp.initialQueue,
+            })
           } catch (cause) {
             if (!(cause instanceof NetworkError) || !demo) throw cause
             reportOffline()
-            setNotice("The backend became unreachable, so a saved run is shown instead.")
-            next = savedRun(demo, scenario, policies)
+            setNotice("The backend became unreachable, so the saved run is shown instead (your settings were not applied).")
+            next = savedRun(demo, exp.scenario, policies)
           }
         } else {
           if (!demo) throw new Error("Demo data is still loading.")
-          next = savedRun(demo, scenario, policies)
+          next = savedRun(demo, exp.scenario, policies)
         }
         setResult(next)
-        setCursor(0)
+        setStep(1)
         setPlaying(true)
       } catch (cause) {
-        setError(
-          cause instanceof ApiError || cause instanceof Error ? cause.message : "Simulation failed."
-        )
+        const message = cause instanceof Error ? cause.message : "Simulation failed."
+        setError(cause instanceof ApiError && cause.status === 503 ? `${message} Train a model first.` : message)
       } finally {
         setLoading(false)
       }
     },
-    [live, demo, scenario, seed, policies, reportOffline]
+    [experiment, live, demo, policies, reportOffline]
   )
 
-  // Run once on arrival so the page is never empty (the default scenario is a spike).
+  // Run once on arrival so the page is never empty.
   const ranOnce = useRef(false)
   useEffect(() => {
     if (ranOnce.current || !demo) return
@@ -145,15 +208,15 @@ function Content({ results }: { results: Results }) {
     void run()
   }, [demo, run])
 
-  // Playback ticker.
+  // Playback ticker (speed changes restart the interval).
   useEffect(() => {
     if (!playing || total === 0) return
-    const id = window.setInterval(() => setCursor((c) => Math.min(c + 1, total)), PLAYBACK_INTERVAL_MS)
+    const id = window.setInterval(() => setStep((s) => Math.min(s + 1, total)), BASE_STEP_MS / speed)
     return () => window.clearInterval(id)
-  }, [playing, total])
+  }, [playing, total, speed])
   useEffect(() => {
-    if (playing && total > 0 && cursor >= total) setPlaying(false)
-  }, [playing, cursor, total])
+    if (playing && total > 0 && step >= total) setPlaying(false)
+  }, [playing, step, total])
 
   const togglePolicy = (name: string) =>
     setPolicies((current) =>
@@ -164,190 +227,172 @@ function Content({ results }: { results: Results }) {
         : DEFAULT_POLICIES.filter((p) => p === name || current.includes(p))
     )
 
-  const newWorkload = () => {
-    const next = FIRST_UNSEEN_SEED + Math.floor(Math.random() * 1_000_000)
-    setSeed(next)
-    void run({ seed: next })
-  }
+  const change = (patch: Partial<Experiment>) => setExperiment((current) => ({ ...current, ...patch }))
+  const applyPreset = (preset: Preset) => change(preset.values)
+  const newSeed = () => change({ seed: FIRST_UNSEEN_SEED + Math.floor(Math.random() * 1_000_000) })
+
+  const focus = result?.policies.find((p) => p.name === inspected) ?? result?.policies[0]
+  const focusStep = focus?.trace[Math.min(step, total) - 1]
+  const staleModel = live && result?.model && meta && result.model.id !== meta.active_model
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Simulator"
-        description="Replay a workload through each controller side by side. Watch capacity follow traffic, latency against the SLA, and the cost each choice incurs."
+        description="An experiment lab for the autoscaler: configure the workload and starting conditions, run it, then step through every decision the agent makes and compare it with traditional autoscaling."
       />
 
-      <Card className="gap-4">
-        <CardContent className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)_auto] md:items-end">
-            <div className="space-y-1.5">
-              <label htmlFor="scenario" className="text-xs font-medium text-muted-foreground">
-                Traffic scenario
-              </label>
-              <Select value={scenario} onValueChange={setScenario}>
-                <SelectTrigger id="scenario" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {results.evaluation.scenarios.map((id) => (
-                    <SelectItem key={id} value={id}>
-                      {scenarioLabel(id)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">{SCENARIO_INFO[scenario]?.description}</p>
-            </div>
+      <ModeStrip live={live} model={result?.model ?? activeModel} />
 
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground">Controllers to compare</span>
-              <div className="flex flex-wrap gap-2">
-                {DEFAULT_POLICIES.map((name) => {
-                  const policy = getPolicy(name)
-                  const active = policies.includes(name)
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => togglePolicy(name)}
-                      className={cn(
-                        "flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
-                        active
-                          ? "border-input bg-secondary text-foreground"
-                          : "border-transparent bg-muted/50 text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <span
-                        className="size-2.5 rounded-full"
-                        style={{ background: active ? policy.color : "transparent", outline: `1.5px solid ${policy.color}` }}
-                      />
-                      {policy.short}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
+      <ExperimentPanel
+        experiment={experiment}
+        onChange={change}
+        onPreset={applyPreset}
+        onNewSeed={newSeed}
+        onRun={() => void run()}
+        loading={loading}
+        editable={live}
+        scenarios={results.evaluation.scenarios}
+        limits={limits}
+        config={results.config}
+        policies={policies}
+        onTogglePolicy={togglePolicy}
+      />
 
-            <div className="flex flex-wrap items-end gap-2">
-              {live && (
-                <div className="space-y-1.5">
-                  <label htmlFor="seed" className="text-xs font-medium text-muted-foreground">
-                    Workload seed
-                  </label>
-                  <Input
-                    id="seed"
-                    type="number"
-                    min={0}
-                    value={seed}
-                    onChange={(event) => setSeed(Math.max(0, Math.floor(Number(event.target.value) || 0)))}
-                    className="w-32"
-                  />
-                </div>
-              )}
-              {live && (
-                <Button variant="outline" onClick={newWorkload} disabled={loading}>
-                  <Shuffle /> New workload
-                </Button>
-              )}
-              <Button onClick={() => void run()} disabled={loading}>
-                {loading ? <Loader2 className="animate-spin" /> : <Play />}
-                {live ? "Run simulation" : "Replay saved run"}
-              </Button>
+      {!live && (
+        <p className="flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0" />
+          In demo mode only the traffic scenario can change. You are replaying the saved evaluation run (workload seed{" "}
+          {results.evaluation.trace_seed.toLocaleString("en-US")}, default conditions).
+        </p>
+      )}
+      {notice && <p className="text-xs text-warning">{notice}</p>}
+      {staleModel && (
+        <p className="text-xs text-warning">
+          The active model changed since this run. Run the experiment again to use the new model.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      {loading && !result && <Skeleton className="h-72 w-full" />}
+      {!result && !loading && !error && (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            Choose a preset and press <strong className="text-foreground">Run Experiment</strong> to see the agent in
+            action.
+          </CardContent>
+        </Card>
+      )}
+
+      {result && total > 0 && focus && focusStep && (
+        <>
+          <div className="space-y-1 text-xs text-muted-foreground">
+            <div>
+              <span className="font-medium text-foreground">{scenarioLabel(result.scenario)}</span> · {result.intensity.toFixed(2)}× traffic ·
+              seed {result.seed.toLocaleString("en-US")} · {result.duration} steps · start{" "}
+              {result.initial_instances ?? "default"} instances · backlog {Math.round(result.initial_queue)}
             </div>
           </div>
 
-          {!live && (
-            <p className="flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-              <Info className="mt-0.5 size-3.5 shrink-0" />
-              Demo mode replays the saved evaluation run for each scenario (workload seed{" "}
-              {results.evaluation.trace_seed.toLocaleString("en-US")}). Switch to Live, once the backend is up, to
-              generate fresh workloads.
-            </p>
-          )}
-          {notice && <p className="text-xs text-warning">{notice}</p>}
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+          <PlaybackBar
+            step={Math.min(step, total)}
+            total={total}
+            playing={playing}
+            speed={speed}
+            onTogglePlay={() => {
+              if (step >= total) setStep(1)
+              setPlaying((value) => !value)
+            }}
+            onReset={() => {
+              setPlaying(false)
+              setStep(1)
+            }}
+            onRestart={() => {
+              setStep(1)
+              setPlaying(true)
+            }}
+            onStepBy={(delta) => {
+              setPlaying(false)
+              setStep((s) => Math.min(Math.max(s + delta, 1), total))
+            }}
+            onSeek={(value) => {
+              setPlaying(false)
+              setStep(value)
+            }}
+            onSpeed={setSpeed}
+          />
 
-      {result && total > 0 && (
-        <>
-          <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-card px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Button
-                size="icon"
-                variant="secondary"
-                aria-label={playing ? "Pause" : "Play"}
-                onClick={() => {
-                  if (cursor >= total) setCursor(0)
-                  setPlaying((value) => !value)
-                }}
-              >
-                {playing ? <Pause /> : <Play />}
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Restart"
-                onClick={() => {
-                  setCursor(0)
-                  setPlaying(true)
-                }}
-              >
-                <RotateCcw />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Skip to end"
-                onClick={() => {
-                  setPlaying(false)
-                  setCursor(total)
-                }}
-              >
-                <SkipForward />
-              </Button>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Inspecting</span>
+              {result.policies.map((p) => {
+                const style = getPolicy(p.name)
+                return (
+                  <button
+                    key={p.name}
+                    type="button"
+                    aria-pressed={focus.name === p.name}
+                    onClick={() => setInspected(p.name)}
+                    className={cn(
+                      "flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                      focus.name === p.name
+                        ? "border-input bg-secondary text-foreground"
+                        : "border-transparent bg-muted/50 text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <span className="size-2.5 rounded-full" style={{ background: style.color }} />
+                    {style.short}
+                  </button>
+                )
+              })}
             </div>
-            <Slider
-              aria-label="Playback position"
-              className="min-w-40 flex-1"
-              min={0}
-              max={total}
-              step={1}
-              value={[cursor]}
-              onValueChange={([value]) => {
-                setPlaying(false)
-                setCursor(value)
-              }}
+            <StepMetrics
+              step={focusStep}
+              instancesBefore={focusStep.state[3] + results.config.min_instances}
+              cumulativeCost={focus.trace.slice(0, Math.min(step, total)).reduce((sum, s) => sum + s.cost, 0)}
+              slaMs={result.sla_latency_ms}
             />
-            <div className="tabular w-28 text-right text-xs text-muted-foreground">
-              Step {cursor} / {total}
-            </div>
-            <div className="w-full text-xs text-muted-foreground sm:w-auto">
-              {scenarioLabel(result.scenario)} · seed {result.seed.toLocaleString("en-US")}
-            </div>
           </div>
 
           <PolicyLegend policies={result.policies.map((p) => p.name)} />
-          <SimulationCharts result={result} cursor={cursor} />
+          <SimulationCharts result={result} cursor={Math.min(step, total)} focus={focus.name} />
+
+          <DecisionInspector
+            policy={focus.name}
+            step={focusStep}
+            instancesBefore={focusStep.state[3] + results.config.min_instances}
+            config={results.config}
+          />
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
             <Card className="gap-3">
               <CardHeader>
-                <CardTitle className="text-sm">Episode summary</CardTitle>
+                <CardTitle className="text-sm">Episode comparison</CardTitle>
                 <CardDescription className="text-xs">
-                  Full-episode totals for this workload. Best value per column is highlighted.
+                  Full-episode totals for this exact workload and start. Best value per column is highlighted.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <ComparisonTable rows={result.policies.map((p) => ({ policy: p.name, summary: p.summary }))} />
+                <ComparisonTable
+                  rows={result.policies.map((p) => ({ policy: p.name, summary: p.summary }))}
+                  metrics={[
+                    "total_cost",
+                    "avg_latency_ms",
+                    "p95_latency_ms",
+                    "sla_violation_rate",
+                    "total_dropped",
+                    "avg_cpu",
+                    "scaling_events",
+                    "total_reward",
+                  ]}
+                />
               </CardContent>
             </Card>
-            <DecisionLog result={result} cursor={cursor} />
+            <DecisionLog result={result} cursor={Math.min(step, total)} policy={focus.name} />
           </div>
         </>
       )}

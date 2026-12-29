@@ -10,7 +10,9 @@ from typing import Any
 
 from fastapi import Request
 
+from app import model_store
 from app.config import Settings
+from app.schemas import ModelSummary
 from scalemind.agent import QLearningAgent
 from scalemind.environment import SimConfig
 
@@ -21,10 +23,39 @@ logger = logging.getLogger("scalemind.api")
 class AppContext:
     settings: Settings
     sim_config: SimConfig
-    agent: QLearningAgent | None = None
+    agent: QLearningAgent | None = None  # bundled model (never overwritten)
+    trained_agent: QLearningAgent | None = None  # latest model trained through the API
+    trained_info: dict[str, Any] | None = None
+    active_model: str = model_store.BUNDLED
     results: dict[str, Any] | None = None
     # Live training is CPU-heavy; allow one run at a time.
     training_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def active_agent(self) -> QLearningAgent | None:
+        return self.trained_agent if self.active_model == model_store.TRAINED else self.agent
+
+    def model_summaries(self) -> list[ModelSummary]:
+        """Available models: the bundled one and the latest trained one, if any."""
+        summaries = []
+        if self.agent is not None:
+            training = (self.results or {}).get("training", {})
+            summaries.append(
+                ModelSummary(
+                    id=model_store.BUNDLED,
+                    label="Bundled model",
+                    trained_episodes=training.get("episodes"),
+                    seed=training.get("seed"),
+                    hyperparameters=training.get("agent"),
+                    benchmark=(self.results or {}).get("evaluation", {}).get("overall"),
+                )
+            )
+        if self.trained_agent is not None and self.trained_info is not None:
+            summaries.append(ModelSummary(**self.trained_info["summary"]))
+        return summaries
+
+    def active_summary(self) -> ModelSummary | None:
+        return next((m for m in self.model_summaries() if m.id == self.active_model), None)
 
     @property
     def results_summary(self) -> dict[str, Any] | None:
@@ -51,6 +82,13 @@ def load_context(settings: Settings) -> AppContext:
         ctx.results = json.loads(settings.results_path.read_text(encoding="utf-8"))
     else:
         logger.warning("No saved results at %s.", settings.results_path)
+
+    trained = model_store.load_trained(settings, ctx.sim_config)
+    if trained is not None:
+        ctx.trained_agent, ctx.trained_info = trained
+        wants_trained = model_store.load_active(settings) == model_store.TRAINED
+        if wants_trained or ctx.agent is None:
+            ctx.active_model = model_store.TRAINED
     return ctx
 
 

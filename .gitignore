@@ -16,3 +16,6 @@ dist/
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# Models trained through the API (the bundled model stays committed)
+model/artifacts/trained/

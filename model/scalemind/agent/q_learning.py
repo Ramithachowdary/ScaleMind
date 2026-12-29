@@ -114,3 +114,7 @@ class QLearningPolicy:
 
     def select_action(self, obs: np.ndarray, metrics: StepMetrics) -> int:
         return self._agent.select_action(obs, greedy=True)
+
+    def q_values(self, obs: np.ndarray) -> list[float]:
+        """Learned Q-values of (scale down, maintain, scale up) for ``obs``."""
+        return [float(value) for value in self._agent.q_table[tuple(obs)]]

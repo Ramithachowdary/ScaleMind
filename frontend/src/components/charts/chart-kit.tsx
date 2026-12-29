@@ -70,7 +70,7 @@ export function ChartTooltip({
         </div>
       )}
       <div className="space-y-1">
-        {payload.map((entry) => {
+        {payload.filter((entry) => entry.value != null).map((entry) => {
           const value = typeof entry.value === "number" ? entry.value : Number(entry.value)
           const name = String(entry.name ?? entry.dataKey ?? "")
           return (

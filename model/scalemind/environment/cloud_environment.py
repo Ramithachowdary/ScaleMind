@@ -95,8 +95,10 @@ class CloudAutoscalingEnv(gym.Env):
         """Start an episode.
 
         Supported ``options``: ``scenario`` (name), ``workload`` (explicit
-        array, overrides scenario), ``initial_instances`` and
-        ``workload_seed``. Without a scenario one is drawn at random.
+        array, overrides scenario), ``workload_seed``, ``intensity`` (traffic
+        multiplier), ``duration`` (steps), ``initial_instances`` and
+        ``initial_queue`` (requests already waiting at step 0). Without a
+        scenario one is drawn at random.
         """
         super().reset(seed=seed)
         cfg = self.config
@@ -111,7 +113,11 @@ class CloudAutoscalingEnv(gym.Env):
             if workload_seed is None:
                 workload_seed = int(self.np_random.integers(2**31 - 1))
             workload = generate_workload(
-                scenario, cfg.episode_length, seed=workload_seed, peak=cfg.peak_demand
+                scenario,
+                int(options.get("duration", cfg.episode_length)),
+                seed=workload_seed,
+                peak=cfg.peak_demand,
+                intensity=float(options.get("intensity", 1.0)),
             )
             self._scenario_name = scenario
         else:
@@ -124,10 +130,13 @@ class CloudAutoscalingEnv(gym.Env):
         instances = int(options.get("initial_instances", cfg.initial_instances))
         if not cfg.min_instances <= instances <= cfg.max_instances:
             raise ValueError("initial_instances must lie within [min, max].")
+        initial_queue = float(options.get("initial_queue", 0.0))
+        if not 0.0 <= initial_queue <= cfg.queue_capacity:
+            raise ValueError("initial_queue must lie within [0, queue_capacity].")
 
         self._t = 0
         self._instances = instances
-        self._queue = 0.0
+        self._queue = initial_queue
 
         # Warm start: assume the first interval's traffic has just been observed.
         capacity = instances * cfg.capacity_per_instance
@@ -138,7 +147,7 @@ class CloudAutoscalingEnv(gym.Env):
             instances=instances,
             capacity=capacity,
             cpu=min(1.0, demand / capacity),
-            queue=0.0,
+            queue=initial_queue,
             latency_ms=cfg.base_latency_ms,
             dropped=0.0,
             cost=0.0,

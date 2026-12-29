@@ -33,6 +33,8 @@ interface BackendValue {
   /** Bundled demo results (always includes per-step traces). */
   demo: Results | null
   meta: Meta | null
+  /** Re-fetch /meta (e.g. after training or activating a model). */
+  refreshMeta: () => Promise<void>
   secondsWaiting: number
   retryNow: () => void
   reportOffline: () => void
@@ -153,6 +155,15 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     }
   }, [status, preferLive, live, reportOffline])
 
+  const refreshMeta = useCallback(async () => {
+    try {
+      setMeta(await api.meta())
+    } catch (error) {
+      if (error instanceof NetworkError) reportOffline()
+      throw error
+    }
+  }, [reportOffline])
+
   const setPreferLive = useCallback((value: boolean) => {
     setPreferLiveState(value)
     try {
@@ -174,12 +185,13 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       results: mode === "live" && live ? live : demo,
       demo,
       meta,
+      refreshMeta,
       secondsWaiting,
       retryNow,
       reportOffline,
       loadError,
     }),
-    [status, mode, preferLive, setPreferLive, live, demo, meta, secondsWaiting, retryNow, reportOffline, loadError]
+    [status, mode, preferLive, setPreferLive, live, demo, meta, refreshMeta, secondsWaiting, retryNow, reportOffline, loadError]
   )
 
   return <BackendContext.Provider value={value}>{children}</BackendContext.Provider>

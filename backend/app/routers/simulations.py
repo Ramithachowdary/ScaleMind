@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.context import AppContext, get_context
 from app.schemas import SimulationRequest, SimulationResponse
-from app.services.simulation import InvalidPolicy, PolicyUnavailable, simulate
+from app.services.simulation import InvalidExperiment, PolicyUnavailable, simulate
 
 router = APIRouter(prefix="/api/v1", tags=["simulation"])
 
@@ -14,7 +14,7 @@ def run_simulation(
     """Run the chosen controllers on the same workload and return their traces."""
     try:
         return simulate(ctx, request)
-    except InvalidPolicy as error:
+    except InvalidExperiment as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except PolicyUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error

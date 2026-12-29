@@ -83,6 +83,7 @@ def generate_workload(
     duration: int = 200,
     seed: int | None = None,
     peak: float = 680.0,
+    intensity: float = 1.0,
 ) -> np.ndarray:
     """Return ``duration`` request counts for the named scenario.
 
@@ -91,14 +92,18 @@ def generate_workload(
         duration: Number of simulation steps.
         seed: Seed for reproducibility. ``None`` draws fresh entropy.
         peak: Highest request count the scenario aims for (requests per step).
+        intensity: Traffic multiplier applied after the shape is drawn, so a
+            seed always produces the same *shape*, merely scaled up or down.
     """
     if scenario not in _BUILDERS:
         raise ValueError(f"Unknown scenario '{scenario}'. Choose from {SCENARIOS}.")
     if duration < 1:
         raise ValueError("duration must be positive.")
+    if intensity <= 0:
+        raise ValueError("intensity must be positive.")
 
     rng = np.random.default_rng(seed)
     t = np.arange(duration, dtype=float)
     shape = _BUILDERS[scenario](rng, t, peak)
     noisy = shape * (1.0 + rng.normal(0.0, _NOISE_STD, size=duration))
-    return np.maximum(noisy, 0.0).round(1)
+    return np.maximum(noisy * intensity, 0.0).round(1)
