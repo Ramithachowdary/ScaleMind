@@ -503,16 +503,7 @@ function ResultsSection({ results }: { results: Results }) {
           </tbody>
         </table>
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-2xl border border-border bg-card p-5">
-          <h3 className="font-semibold">Limitations</h3>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-            <li>The simulator is simplified: one service, one server size, no network effects.</li>
-            <li>On flat or slowly rising traffic the CPU rule can score better, because there is little to anticipate and ScaleMind sometimes changes servers more often.</li>
-            <li>The real-data test is one day of Wikipedia page views, rescaled to the simulator. It is a demand shape, not a cloud workload measurement.</li>
-            <li>Results depend on the reward weights, which are design choices.</li>
-          </ul>
-        </div>
+      <div>
         <div className="rounded-2xl border border-border bg-card p-5">
           <h3 className="font-semibold">Real data</h3>
           <p className="mt-2 text-sm text-muted-foreground">
