@@ -86,6 +86,13 @@ export interface Results {
     max_views: number
     scaling: string
   }
+  worldcup?: {
+    label: string
+    source_url: string
+    demo_day: string
+    days: { date: string; match: string }[]
+    scaling: string
+  }
   evaluation: {
     scenarios: string[]
     policies: string[]
@@ -95,6 +102,8 @@ export interface Results {
       by_scenario: Row[]
       wikipedia: Row[]
       wins_vs_threshold: Record<string, number>
+      worldcup?: Row[]
+      worldcup_mean?: Row[]
     }
     across_seeds: {
       q_learning_overall: Row[]

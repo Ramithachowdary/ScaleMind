@@ -201,3 +201,21 @@ def test_compare_accepts_random_unseen_seed(client):
     r = client.post("/api/v1/compare", json={"pattern": "spike", "seed": 1_234_567_890})
     assert r.status_code == 200
     assert r.json()["seed"] == 1_234_567_890
+
+
+def test_results_include_shipped_and_worldcup_means(client):
+    import csv
+    from pathlib import Path
+
+    csv_path = Path(__file__).resolve().parents[2] / "model" / "artifacts" / "results" / "worldcup_evaluation.csv"
+    with csv_path.open() as f:
+        rows = list(csv.DictReader(f))
+    for path in ("/api/v1/results", "/api/v1/demo"):
+        shipped = client.get(path).json()["evaluation"]["shipped"]
+        means = {r["policy"]: r["total_reward"] for r in shipped["worldcup_mean"]}
+        for policy, value in means.items():
+            vals = [float(r["total_reward"]) for r in rows if r["policy"] == policy]
+            assert abs(value - sum(vals) / len(vals)) < 1e-3
+        assert means["q_learning"] > means["threshold"]
+        wiki = {r["policy"]: r["total_reward"] for r in shipped["wikipedia"]}
+        assert wiki["q_learning"] > wiki["threshold"]

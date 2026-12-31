@@ -70,6 +70,12 @@ def demo_comparison(model_path: Path, cfg: SimConfig) -> dict[str, Any]:
     return {**WORLDCUP_PATTERN, "seed": None, "duration": cfg.episode_length, "policies": runs}
 
 
+def worldcup_mean(table: pd.DataFrame) -> list[dict[str, Any]]:
+    """Mean of each policy over the saved match days (one row per policy)."""
+    mean = table.groupby("policy", sort=False).mean(numeric_only=True).reset_index()
+    return json.loads(mean.round(4).to_json(orient="records"))
+
+
 def main() -> None:
     cfg = SimConfig()
     model_path = ARTIFACTS_DIR / "q_table.npz"
@@ -83,6 +89,7 @@ def main() -> None:
     demo["comparisons"][TRACE_NAME] = demo_comparison(model_path, cfg)
     demo["worldcup"] = trace_info()
     demo["evaluation"]["shipped"]["worldcup"] = json.loads(table.round(4).to_json(orient="records"))
+    demo["evaluation"]["shipped"]["worldcup_mean"] = worldcup_mean(table)
     demo_path.write_text(json.dumps(demo, separators=(",", ":")), encoding="utf-8")
 
     cols = ["total_reward", "avg_latency_ms", "p95_latency_ms", "sla_violation_rate", "total_cost", "total_dropped"]

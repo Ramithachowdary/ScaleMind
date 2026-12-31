@@ -525,57 +525,73 @@ function ResultsSection({ results }: { results: Results }) {
     ...ev.scenarios.map((s) => ({ label: labelFor(results, s), key: s })),
     { label: "All synthetic scenarios", key: "all" },
     { label: "Real Wikipedia day", key: "wikipedia" },
+    { label: "World Cup 1998 (3 real match days)", key: "worldcup" },
   ]
-  const q = (key: string) =>
+  const shipped = (policy: string, key: string) =>
     key === "all"
-      ? ev.across_seeds.q_learning_overall[0]
+      ? ev.shipped.overall.find((r) => r.policy === policy)
       : key === "wikipedia"
-        ? ev.across_seeds.q_learning_wikipedia[0]
-        : ev.across_seeds.q_learning_by_scenario.find((r) => r.scenario === key)
-  const base = (policy: string, key: string) =>
-    key === "all"
-      ? ev.across_seeds.baselines_overall.find((r) => r.policy === policy)
-      : key === "wikipedia"
-        ? ev.across_seeds.baselines_wikipedia.find((r) => r.policy === policy)
-        : ev.across_seeds.baselines_by_scenario.find((r) => r.policy === policy && r.scenario === key)
+        ? ev.shipped.wikipedia.find((r) => r.policy === policy)
+        : key === "worldcup"
+          ? ev.shipped.worldcup_mean?.find((r) => r.policy === policy)
+          : ev.shipped.by_scenario.find((r) => r.policy === policy && r.scenario === key)
+  const avg = (key: string) =>
+    key === "worldcup"
+      ? undefined
+      : key === "all"
+        ? ev.across_seeds.q_learning_overall[0]
+        : key === "wikipedia"
+          ? ev.across_seeds.q_learning_wikipedia[0]
+          : ev.across_seeds.q_learning_by_scenario.find((r) => r.scenario === key)
 
   return (
     <section id="results" className="space-y-4">
       <h2 className="text-2xl font-semibold tracking-tight">Results</h2>
       <p className="max-w-3xl text-sm text-muted-foreground">
         Mean reward on held-out traffic ({ev.seeds_per_scenario} unseen seeds per synthetic scenario). Higher is better.
-        ScaleMind is shown as mean ± std across {results.training.seeds.length} training seeds. The baselines do not learn, so they have no training-seed variation.
+        The ScaleMind column is the shipped model (training seed {results.training.shipped_seed}), the one the app runs.
+        The smaller line under it is the average across {results.training.seeds.length} training runs, shown as mean ± std.
+        The baselines do not learn, so they have no training-seed variation.
+        The World Cup row is the shipped model on three real match days.
       </p>
       <div className="max-w-full overflow-x-auto rounded-2xl border border-border bg-card">
         <p className="px-4 pt-4 text-sm font-medium">Table 1. Reward by traffic pattern</p>
-        <table className="mt-2 w-full min-w-[640px] text-sm">
+        <table className="mt-2 w-full min-w-[640px] text-sm" data-testid="results-table">
           <thead className="text-xs text-muted-foreground">
             <tr>
               <th className="px-4 py-2 text-left font-medium">Traffic</th>
               <th className="px-4 py-2 text-right font-medium">Fixed 4</th>
               <th className="px-4 py-2 text-right font-medium">Fixed 8</th>
               <th className="px-4 py-2 text-right font-medium">Rule</th>
-              <th className="px-4 py-2 text-right font-medium">ScaleMind</th>
+              <th className="px-4 py-2 text-right font-medium">ScaleMind (shipped model)</th>
               <th className="px-4 py-2 text-left font-medium">Better of rule / ScaleMind</th>
             </tr>
           </thead>
           <tbody className="tabular">
             {rows.map(({ label, key }) => {
-              const qr = q(key)
-              const thr = base("threshold", key)
-              const f4 = base("fixed_4", key)
-              const f8 = base("fixed_8", key)
+              const qr = shipped("q_learning", key)
+              const thr = shipped("threshold", key)
+              const f4 = shipped("fixed_4", key)
+              const f8 = shipped("fixed_8", key)
               if (!qr || !thr) return null
-              const qm = Number(qr.total_reward_mean)
+              const qm = Number(qr.total_reward)
               const tm = Number(thr.total_reward)
               const better = Math.abs(qm - tm) < 0.05 ? "Tie" : qm > tm ? "ScaleMind" : "Rule"
+              const a = avg(key)
               return (
                 <tr key={key} className="border-t border-border/60">
                   <td className="px-4 py-2">{label}</td>
                   <td className="px-4 py-2 text-right">{fmt(Number(f4?.total_reward), 1)}</td>
                   <td className="px-4 py-2 text-right">{fmt(Number(f8?.total_reward), 1)}</td>
                   <td className="px-4 py-2 text-right">{fmt(tm, 1)}</td>
-                  <td className="px-4 py-2 text-right">{fmt(qm, 1)} ± {fmt(Number(qr.total_reward_std), 1)}</td>
+                  <td className="px-4 py-2 text-right">
+                    <div className={better === "ScaleMind" ? "font-semibold text-primary" : "font-semibold"}>{fmt(qm, 1)}</div>
+                    {a && (
+                      <div className="text-[11px] text-muted-foreground">
+                        {results.training.seeds.length} training runs avg {fmt(Number(a.total_reward_mean), 1)} ± {fmt(Number(a.total_reward_std), 1)}
+                      </div>
+                    )}
+                  </td>
                   <td className={`px-4 py-2 ${better === "ScaleMind" ? "text-primary" : better === "Rule" ? "text-amber-300" : ""}`}>{better}</td>
                 </tr>
               )
@@ -593,6 +609,17 @@ function ResultsSection({ results }: { results: Results }) {
           <a className="mt-2 inline-block break-all text-xs text-primary underline" href={results.wikipedia.source_url} target="_blank" rel="noreferrer">
             {results.wikipedia.source_url}
           </a>
+          {results.worldcup && (
+            <>
+              <p className="mt-3 text-sm text-muted-foreground">
+                World Cup 1998: requests to the FIFA World Cup 1998 website on {results.worldcup.days.map((d) => d.date).join(", ")}.
+                {" "}{results.worldcup.scaling} Used only for testing, never for training.
+              </p>
+              <a className="mt-2 inline-block break-all text-xs text-primary underline" href={results.worldcup.source_url} target="_blank" rel="noreferrer">
+                {results.worldcup.source_url}
+              </a>
+            </>
+          )}
         </div>
       </div>
     </section>
