@@ -1,5 +1,14 @@
 # What's new in ScaleMind
 
+## Final review update: tested on real website traffic (WorldCup98 + Wikipedia)
+
+- Added three real match days of the FIFA World Cup 1998 website (10 June, 30 June and 7 July 1998) as held-out tests, next to the existing real Wikipedia day.
+- The shipped model was not retrained. It was trained on synthetic traffic only, and the WorldCup98 days are used only for testing.
+- The shipped model beats the threshold rule on reward on all three match days: -135.02 vs -141.22, -108.37 vs -165.16 and -81.48 vs -98.05. Mean over the three days: ScaleMind -108.29, rule -134.81, fixed 4 -270.59, fixed 8 -200.30.
+- New "World Cup match day" chip in the app and in `POST /api/v1/compare`, which replays 30 June 1998. Demo mode includes it.
+- New files: `model/scalemind/data/worldcup.py`, `model/scalemind/data/worldcup98_match_days_5min.csv`, `model/scalemind/training/evaluate_worldcup.py`, `model/artifacts/results/worldcup_evaluation.csv`, and tests in `model/tests/data/test_worldcup.py`.
+- Honest note: ScaleMind spends more on servers than the rule on these days (715 vs 614 on average).
+
 ## What's new since Review 1
 
 | Addition | Why it matters |

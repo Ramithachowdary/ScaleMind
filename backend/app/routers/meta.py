@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 
 from app.context import AppContext, get_context
 from app.schemas import MetaResponse, ModelInfo, PatternInfo
-from scalemind.training.run_experiment import PATTERNS
+from scalemind.training.evaluate_worldcup import patterns_with_worldcup
 
 router = APIRouter(prefix="/api/v1", tags=["meta"])
 
@@ -24,7 +24,7 @@ def meta(ctx: AppContext = Depends(get_context)) -> MetaResponse:
             trained_episodes=training.get("episodes"),
         )
     return MetaResponse(
-        patterns=[PatternInfo(id=p["id"], label=p["label"], description=p["description"]) for p in PATTERNS],
+        patterns=[PatternInfo(id=p["id"], label=p["label"], description=p["description"]) for p in patterns_with_worldcup()],
         policies=["threshold", "q_learning", "fixed_4", "fixed_8"],
         config=ctx.sim_config.to_dict(),
         model=model,

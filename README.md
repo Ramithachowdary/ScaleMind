@@ -21,7 +21,7 @@ A threshold rule ("add a server when CPU is above 70%, remove one below 30%") on
 - **Traffic trend signal**: the agent sees whether traffic is falling, flat or rising, plus how many servers are still starting.
 - **Plain-language explanations**: every ScaleMind decision comes with a sentence such as "Traffic rising, CPU 62% on 4 servers. ScaleMind requested a server early, because a new server takes 2 steps to start."
 - **Verdict cards**: faster responses, fewer dropped requests, lower server cost and fewer SLA misses, with the winner marked for that run.
-- **Real traffic**: one day of English Wikipedia page views, used only for testing.
+- **Real traffic**: tested on real website traffic, three match days of the FIFA World Cup 1998 website and one day of English Wikipedia page views, used only for testing.
 - **Honest evaluation**: 5 training seeds, model chosen on validation workloads, results on held-out test workloads, reported as mean ± std.
 - **Offline demo mode**: the app works without the backend using bundled results, and labels itself "Demo mode" or "Live backend" correctly.
 - **Explainable model**: tabular Q-learning written from scratch, so every decision is a lookup in a table.
@@ -95,6 +95,31 @@ Head to head, the shipped model beats the rule on reward in 76 of 120 test episo
 
 The shipped model beats the rule on the Wikipedia day, with far fewer dropped requests (26.5 vs 1302.8) and lower latency. Across the 5 training seeds the result is mixed: seeds 0, 2 and 3 beat the rule, seeds 1 and 4 lose to it, and the average (-339.21) is about the same as the rule (-336.57). Fixed 8 scores -205.61 on this day, better than both, by always running the maximum fleet at a higher cost.
 
+### Real WorldCup98 match days
+
+Produced by `python -m scalemind.training.evaluate_worldcup` (no retraining). The shipped model, trained on synthetic traffic only, is replayed on three real match days of the FIFA World Cup 1998 website. Each day is rescaled so its busiest interval maps to the simulator peak demand, the same rule as the Wikipedia day.
+
+| Day | Policy | Reward | Avg latency (ms) | P95 latency (ms) | SLA misses | Cost | Dropped requests |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 Jun 1998, opening day | Fixed 4 | -285.54 | 369.95 | 2250.00 | 19.5% | 800 | 2332.4 |
+| | Fixed 8 | -200.24 | 75.50 | 186.34 | 1.0% | 1600 | 0.0 |
+| | Rule | -141.22 | 154.33 | 437.51 | 6.5% | 799 | 0.0 |
+| | ScaleMind | -135.02 | 122.66 | 277.07 | 5.5% | 857 | 0.0 |
+| 30 Jun 1998, round of 16 | Fixed 4 | -331.34 | 420.92 | 2082.64 | 25.5% | 800 | 1647.3 |
+| | Fixed 8 | -200.52 | 73.13 | 146.24 | 1.0% | 1600 | 0.0 |
+| | Rule | -165.16 | 215.68 | 1340.55 | 10.0% | 647 | 0.0 |
+| | ScaleMind | -108.37 | 105.94 | 250.14 | 5.5% | 732 | 0.0 |
+| 7 Jul 1998, semi-final | Fixed 4 | -194.88 | 217.25 | 1475.02 | 12.0% | 800 | 305.5 |
+| | Fixed 8 | -200.15 | 60.84 | 108.80 | 0.5% | 1600 | 0.0 |
+| | Rule | -98.05 | 155.79 | 894.67 | 10.0% | 397 | 0.0 |
+| | ScaleMind | -81.48 | 81.94 | 179.63 | 2.0% | 556 | 0.0 |
+| Mean of 3 days | Fixed 4 | -270.59 | 336.04 | 1935.89 | 19.0% | 800 | 1428.4 |
+| | Fixed 8 | -200.30 | 69.83 | 147.13 | 0.8% | 1600 | 0.0 |
+| | Rule | -134.81 | 175.27 | 890.91 | 8.8% | 614 | 0.0 |
+| | ScaleMind | -108.29 | 103.51 | 235.61 | 4.3% | 715 | 0.0 |
+
+ScaleMind beats the rule on reward on all three match days, with lower average and P95 latency and fewer SLA misses. Neither dropped any requests on these days. ScaleMind uses more servers than the rule (cost 715 vs 614 on average) because it scales up before the match-time rushes. Fixed 8 has the lowest latency but costs about twice as much. The app's "World Cup match day" chip replays 30 June 1998.
+
 ### Compared with the previous version
 
 | Version | Environment | ScaleMind reward | Rule reward | ScaleMind lead |
@@ -110,6 +135,7 @@ The environments differ, so absolute rewards are not directly comparable across 
 
 - **Server startup delay**: new servers take 2 steps to start, so reacting late is punished the way it is in a real cloud.
 - **Traffic trend signal**: the agent sees if traffic is rising or falling, so it can scale ahead of a rush.
+- **Tested on real website traffic: WorldCup98 + Wikipedia**: three real match days of the FIFA World Cup 1998 website, plus the real Wikipedia day, are held-out tests. The model is still trained on synthetic traffic only.
 - **Real Wikipedia day**: a real traffic trace is used as a held-out test, answering the question of real data.
 - **5 training seeds with validation-based model selection**: results no longer depend on one lucky seed.
 - **Plain-language explanations**: every ScaleMind decision is explained in one sentence.
@@ -204,7 +230,7 @@ cd ../frontend
 npm run sync-demo
 ```
 
-This trains seeds 0 to 4, selects the model on validation workloads, evaluates on the test workloads and the Wikipedia day, and rewrites `model/artifacts`. It takes about 10 minutes on a laptop CPU.
+This trains seeds 0 to 4, selects the model on validation workloads, evaluates on the test workloads and the Wikipedia day, adds the WorldCup98 match-day evaluation, and rewrites `model/artifacts`. To redo only the WorldCup98 evaluation without retraining, run `python -m scalemind.training.evaluate_worldcup`. It takes about 10 minutes on a laptop CPU.
 
 ### Tests
 
@@ -224,7 +250,7 @@ cd ../frontend && npm run build
 | GET | /api/v1/demo | saved results including the per-step comparisons |
 | POST | /api/v1/compare | run policies on one pattern: `{"pattern": "spike", "seed": 1000000, "policies": ["threshold", "q_learning"]}` |
 
-Patterns: `spike`, `periodic`, `ramp_up`, `ramp_down`, `stable`, `random`, `wikipedia`. Policies: `threshold`, `q_learning`, `fixed_4`, `fixed_8`.
+Patterns: `spike`, `periodic`, `ramp_up`, `ramp_down`, `stable`, `random`, `wikipedia`, `worldcup`. Policies: `threshold`, `q_learning`, `fixed_4`, `fixed_8`.
 
 CORS allows http://localhost:5173, http://127.0.0.1:5173, http://localhost:4173 and http://127.0.0.1:4173 by default. Override with `SCALEMIND_CORS_ORIGINS`.
 
@@ -235,6 +261,10 @@ https://wikimedia.org/api/rest_v1/metrics/pageviews/aggregate/en.wikipedia/all-a
 
 The raw response is stored in `model/scalemind/data/wikipedia_pageviews_2026-12-01.json`. The 24 hourly counts are linearly interpolated to 200 steps. The busiest hour is mapped to the simulator peak demand (680 requests per step), and every hour is scaled by the same factor, so the shape is preserved. The trace is never used for training.
 
+Real website traffic: the 1998 World Cup Web Site Access Logs from the Internet Traffic Archive, https://ita.ee.lbl.gov/html/contrib/WorldCup.html (M. Arlitt and T. Jin, "1998 World Cup Web Site Access Logs", August 1998). Per-minute request counts were taken from the preprocessed version at https://github.com/nimamahmoudi/worldcup98-dataset and summed into 5-minute intervals. Three match days are stored in `model/scalemind/data/worldcup98_match_days_5min.csv`: 10 June 1998 (opening day), 30 June 1998 (round of 16) and 7 July 1998 (semi-final). Each day's 288 intervals are linearly interpolated to 200 steps, and the busiest interval of that day is mapped to the simulator peak demand (680 requests per step), with every interval of the day scaled by the same factor. These days are never used for training. The logs may be used and redistributed freely as long as the ITA copyright and disclaimer is distributed unmodified.
+
+WorldCup98 is a standard real web traffic benchmark in autoscaling research. For example, "Stochastic Resource Provisioning for Containerized Multi-Tier Web Services in Clouds" (IEEE Transactions on Parallel and Distributed Systems, 2017) evaluated on WorldCup98, NASA, ClarkNet and AOL traffic.
+
 ## Limitations
 
 - The simulator is simplified: one service, identical servers, no network or multi-tier effects.
@@ -242,7 +272,8 @@ The raw response is stored in `model/scalemind/data/wikipedia_pageviews_2026-12-
 - ScaleMind changes the fleet more often than the rule (19.70 vs 12.48 actions per episode for the shipped model).
 - ScaleMind spends more on servers than the rule (1188 vs 1116 per episode) in exchange for lower latency and fewer dropped requests.
 - The Wikipedia result depends on the training seed: the shipped model wins, but the 5-seed average is about the same as the rule.
-- The Wikipedia trace is a page-view shape rescaled to the simulator, not a measured cloud workload.
+- The Wikipedia and WorldCup98 traces are real request or page-view shapes rescaled to the simulator, not measured cloud workloads. The model was trained on synthetic traffic and only tested on them.
+- Each WorldCup98 day is scaled by its own busiest interval, so the results compare the shape of each day, not absolute traffic volume between days.
 - Results depend on reward weights, which are design choices.
 
 ## Roadmap

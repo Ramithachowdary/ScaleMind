@@ -7,7 +7,7 @@ import type { Comparison, PolicyRun, Results, Summary } from "@/lib/types"
 
 type Mode = "checking" | "live" | "demo"
 
-const PATTERN_ORDER = ["spike", "periodic", "ramp_up", "wikipedia", "ramp_down", "stable", "random"]
+const PATTERN_ORDER = ["spike", "periodic", "ramp_up", "wikipedia", "worldcup", "ramp_down", "stable", "random"]
 
 function fmt(value: number, digits = 0): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits })

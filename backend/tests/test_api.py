@@ -22,7 +22,7 @@ def test_health_reports_loaded_artifacts(client):
 def test_meta_describes_patterns_and_model(client):
     body = client.get("/api/v1/meta").json()
     assert [p["id"] for p in body["patterns"]] == [
-        "spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia"
+        "spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia", "worldcup"
     ]
     assert body["config"]["startup_delay"] == 2
     assert body["model"]["loaded"] is True
@@ -45,7 +45,7 @@ def test_demo_includes_comparisons_with_explanations(client):
     assert "explanation" not in rule["trace"][0]
 
 
-@pytest.mark.parametrize("pattern", ["spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia"])
+@pytest.mark.parametrize("pattern", ["spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia", "worldcup"])
 def test_compare_runs_rule_and_rl_on_same_traffic(client, pattern):
     response = client.post("/api/v1/compare", json={"pattern": pattern})
     assert response.status_code == 200
@@ -60,7 +60,7 @@ def test_compare_runs_rule_and_rl_on_same_traffic(client, pattern):
 
 def test_live_compare_matches_bundled_demo(client):
     saved = client.get("/api/v1/demo").json()["comparisons"]
-    for pattern in ["spike", "wikipedia"]:
+    for pattern in ["spike", "wikipedia", "worldcup"]:
         live = client.post("/api/v1/compare", json={"pattern": pattern}).json()
         for run in live["policies"]:
             assert run["trace"] == saved[pattern][  "policies"][

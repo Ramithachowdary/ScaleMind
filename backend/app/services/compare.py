@@ -11,12 +11,13 @@ from app.schemas import CompareRequest, CompareResponse, PolicyRun
 from scalemind.agent import QLearningPolicy
 from scalemind.baselines import FixedAutoscaler, ThresholdAutoscaler
 from scalemind.data.wikipedia import TRACE_NAME, wikipedia_workload
+from scalemind.data.worldcup import DEMO_DAY, TRACE_NAME as WORLDCUP_NAME, worldcup_workload
 from scalemind.environment import CloudAutoscalingEnv
 from scalemind.training.evaluate_agent import run_episode
-from scalemind.training.run_experiment import PATTERNS
+from scalemind.training.evaluate_worldcup import patterns_with_worldcup
 from scalemind.utils.serialization import compact_trace
 
-PATTERN_INFO = {p["id"]: p for p in PATTERNS}
+PATTERN_INFO = {p["id"]: p for p in patterns_with_worldcup()}
 
 
 def build_policy(name: str, ctx: AppContext) -> Any:
@@ -41,6 +42,9 @@ def compare(ctx: AppContext, request: CompareRequest) -> CompareResponse:
         if request.pattern == TRACE_NAME:
             workload = wikipedia_workload(cfg.episode_length, cfg.peak_demand)
             result = run_episode(env, policy, TRACE_NAME, 0, workload=workload)
+        elif request.pattern == WORLDCUP_NAME:
+            workload = worldcup_workload(DEMO_DAY, cfg.episode_length, cfg.peak_demand)
+            result = run_episode(env, policy, WORLDCUP_NAME, 0, workload=workload)
         else:
             result = run_episode(env, policy, pattern["scenario"], request.seed)
         runs.append(
@@ -54,7 +58,7 @@ def compare(ctx: AppContext, request: CompareRequest) -> CompareResponse:
         pattern=request.pattern,
         label=pattern["label"],
         description=pattern["description"],
-        seed=None if request.pattern == TRACE_NAME else request.seed,
+        seed=None if request.pattern in (TRACE_NAME, WORLDCUP_NAME) else request.seed,
         duration=cfg.episode_length,
         sla_latency_ms=cfg.sla_latency_ms,
         startup_delay=cfg.startup_delay,

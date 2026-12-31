@@ -1,0 +1,13 @@
+day,match,policy,total_reward,avg_latency_ms,p95_latency_ms,sla_violation_rate,total_cost,avg_cpu,avg_instances,total_dropped,dropped_pct,scaling_events
+1998-06-10,"Opening day, Brazil vs Scotland",fixed_4,-285.5424,369.9526,2250.0,19.5,800.0,46.0519,4.0,2332.4,5.954,0.0
+1998-06-10,"Opening day, Brazil vs Scotland",fixed_8,-200.2409,75.5033,186.3369,1.0,1600.0,24.4837,8.0,0.0,0.0,0.0
+1998-06-10,"Opening day, Brazil vs Scotland",threshold,-141.2234,154.3327,437.508,6.5,799.0,49.2057,3.935,0.0,0.0,10.0
+1998-06-10,"Opening day, Brazil vs Scotland",q_learning,-135.0209,122.658,277.0682,5.5,857.0,42.8766,4.21,0.0,0.0,12.0
+1998-06-30,"Round of 16, Argentina vs England",fixed_4,-331.3423,420.9209,2082.6375,25.5,800.0,39.9581,4.0,1647.3,4.9007,0.0
+1998-06-30,"Round of 16, Argentina vs England",fixed_8,-200.5215,73.1345,146.2356,1.0,1600.0,21.0086,8.0,0.0,0.0,0.0
+1998-06-30,"Round of 16, Argentina vs England",threshold,-165.1576,215.6831,1340.5467,10.0,647.0,52.3114,3.165,0.0,0.0,12.0
+1998-06-30,"Round of 16, Argentina vs England",q_learning,-108.368,105.9388,250.1354,5.5,732.0,38.2398,3.585,0.0,0.0,14.0
+1998-07-07,"Semi-final, Brazil vs Netherlands",fixed_4,-194.8823,217.2492,1475.025,12.0,800.0,22.4235,4.0,305.5,1.6745,0.0
+1998-07-07,"Semi-final, Brazil vs Netherlands",fixed_8,-200.1478,60.8409,108.8047,0.5,1600.0,11.4027,8.0,0.0,0.0,0.0
+1998-07-07,"Semi-final, Brazil vs Netherlands",threshold,-98.0522,155.7877,894.6711,10.0,397.0,42.8667,1.915,0.0,0.0,12.0
+1998-07-07,"Semi-final, Brazil vs Netherlands",q_learning,-81.4777,81.9393,179.6256,2.0,556.0,26.1958,2.715,0.0,0.0,14.0

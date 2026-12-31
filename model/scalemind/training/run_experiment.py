@@ -286,6 +286,10 @@ def main() -> None:
     }
     with open(args.results_dir / "demo_results.json", "w", encoding="utf-8") as f:
         json.dump(demo, f, separators=(",", ":"))
+    # Adds the real WorldCup98 match-day evaluation of the shipped model.
+    from scalemind.training.evaluate_worldcup import main as add_worldcup
+
+    add_worldcup()
 
     print(f"\nDone in {time.perf_counter() - started:.1f} s. Shipped seed {shipped_seed}.")
     print("\nShipped model, overall test mean:")

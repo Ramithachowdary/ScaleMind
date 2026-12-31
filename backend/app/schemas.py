@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from scalemind.training.evaluate_agent import EVAL_SEED_START
 
-PatternId = Literal["spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia"]
+PatternId = Literal["spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia", "worldcup"]
 PolicyName = Literal["threshold", "q_learning", "fixed_4", "fixed_8"]
 
 
