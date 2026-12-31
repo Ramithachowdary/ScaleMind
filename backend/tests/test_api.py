@@ -177,3 +177,27 @@ def test_cors_rejects_unknown_origin(client):
         headers={"Origin": "http://evil.example", "Access-Control-Request-Method": "POST"},
     )
     assert response.status_code == 400
+
+
+def test_compare_runs_on_custom_traffic(client):
+    r = client.post(
+        "/api/v1/compare",
+        json={"pattern": "custom", "traffic": [100, 100, 650, 650, 200], "policies": ["threshold", "q_learning"]},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["seed"] is None
+    assert body["label"] == "Custom traffic"
+    assert {p["name"] for p in body["policies"]} == {"threshold", "q_learning"}
+
+
+def test_custom_traffic_validation(client):
+    assert client.post("/api/v1/compare", json={"pattern": "custom"}).status_code == 422
+    assert client.post("/api/v1/compare", json={"pattern": "custom", "traffic": [1, -5]}).status_code == 422
+    assert client.post("/api/v1/compare", json={"pattern": "custom", "traffic": [1, 99999]}).status_code == 422
+
+
+def test_compare_accepts_random_unseen_seed(client):
+    r = client.post("/api/v1/compare", json={"pattern": "spike", "seed": 1_234_567_890})
+    assert r.status_code == 200
+    assert r.json()["seed"] == 1_234_567_890

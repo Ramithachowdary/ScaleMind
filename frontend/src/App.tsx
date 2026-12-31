@@ -107,6 +107,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [liveRunFailed, setLiveRunFailed] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [customText, setCustomText] = useState("100, 100, 650, 650, 200, 200")
+  const [customError, setCustomError] = useState<string | null>(null)
   const timer = useRef<number | null>(null)
 
   // Load bundled results first so the page is never empty, then try the backend.
@@ -140,7 +142,7 @@ export default function App() {
 
   // Load the comparison for the chosen pattern.
   useEffect(() => {
-    if (!results) return
+    if (!results || pattern === "custom") return
     let cancelled = false
     const saved = results.comparisons[pattern]
     setComparison(saved ?? null)
@@ -194,6 +196,50 @@ export default function App() {
     if (cursor >= comparison.duration) setCursor(1)
     setPlaying((p) => !p)
   }, [comparison, cursor])
+
+  // Run both policies live on brand-new random traffic the model has never seen.
+  const newTraffic = useCallback(() => {
+    if (mode !== "live") return
+    const seed = 900_000_000 + Math.floor(Math.random() * 1_000_000_000)
+    setPlaying(false)
+    setLoading(true)
+    setLiveRunFailed(false)
+    api
+      .compare(pattern, seed)
+      .then((live) => {
+        setComparison({ ...live, scenario: pattern })
+        setCursor(1)
+        setPlaying(true)
+      })
+      .catch(() => {
+        setLiveRunFailed(true)
+        setModeNote("Live run failed, showing saved results")
+      })
+      .finally(() => setLoading(false))
+  }, [mode, pattern])
+
+  // Run both policies live on traffic numbers typed by the user.
+  const runCustom = useCallback(() => {
+    if (mode !== "live") return
+    const values = customText.split(/[\s,]+/).filter(Boolean).map(Number)
+    if (values.length < 2 || values.length > 200 || values.some((v) => !Number.isFinite(v) || v < 0 || v > 2000)) {
+      setCustomError("Enter 2 to 200 numbers between 0 and 2000, separated by commas.")
+      return
+    }
+    setCustomError(null)
+    setPattern("custom")
+    setPlaying(false)
+    setLoading(true)
+    api
+      .compareCustom(values)
+      .then((live) => {
+        setComparison({ ...live, scenario: "custom" })
+        setCursor(1)
+        setPlaying(true)
+      })
+      .catch((e: Error) => setCustomError(e.message))
+      .finally(() => setLoading(false))
+  }, [mode, customText])
 
   const rule = comparison ? run(comparison, "threshold") : null
   const rl = comparison ? run(comparison, "q_learning") : null
@@ -276,6 +322,30 @@ export default function App() {
             ))}
           </div>
 
+          {mode === "live" && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3" data-testid="custom-traffic">
+              <label htmlFor="custom-traffic" className="text-sm font-medium">Custom traffic</label>
+              <input
+                id="custom-traffic"
+                value={customText}
+                onChange={(e) => setCustomText(e.target.value)}
+                placeholder="Requests per step, e.g. 100, 100, 650, 650, 200"
+                className="min-w-[16rem] flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
+              <button
+                onClick={runCustom}
+                disabled={loading}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                Run on my traffic
+              </button>
+              <p className="w-full text-xs text-muted-foreground">
+                Type requests per step (0 to 2000; 8 servers handle 800). Each number is held for an equal part of the 200-step run.
+              </p>
+              {customError && <p className="w-full text-xs text-destructive">{customError}</p>}
+            </div>
+          )}
+
           {comparison && rule && rl && (
             <>
               <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -284,11 +354,21 @@ export default function App() {
                     <h2 className="text-lg font-semibold">{comparison.label}</h2>
                     <p className="text-sm text-muted-foreground">
                       {comparison.description}{" "}
-                      {comparison.seed !== null ? `Held-out seed ${comparison.seed}.` : "Recorded real traffic."}
+                      {comparison.seed !== null ? `Unseen test traffic, seed ${comparison.seed}.` : comparison.scenario === "custom" ? "" : "Recorded real traffic."}
                       {loading ? " Updating from backend..." : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
+                    {mode === "live" && !liveRunFailed && comparison.seed !== null && (
+                      <button
+                        data-testid="new-traffic"
+                        onClick={newTraffic}
+                        disabled={loading}
+                        className="rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/10 disabled:opacity-50"
+                      >
+                        {loading ? "Testing..." : "Test on new traffic"}
+                      </button>
+                    )}
                     <button
                       onClick={play}
                       className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"

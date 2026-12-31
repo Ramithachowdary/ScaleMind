@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from scalemind.training.evaluate_agent import EVAL_SEED_START
 
-PatternId = Literal["spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia", "worldcup"]
+PatternId = Literal["spike", "periodic", "ramp_up", "ramp_down", "stable", "random", "wikipedia", "worldcup", "custom"]
 PolicyName = Literal["threshold", "q_learning", "fixed_4", "fixed_8"]
 
 
@@ -49,6 +49,8 @@ class CompareRequest(BaseModel):
     policies: list[PolicyName] = Field(
         default_factory=lambda: ["threshold", "q_learning"], min_length=1, max_length=4
     )
+    # Only for pattern "custom": requests per step, stretched to the episode length.
+    traffic: list[float] | None = Field(default=None, min_length=2, max_length=200)
 
 
 class PolicyRun(BaseModel):

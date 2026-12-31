@@ -17,6 +17,8 @@ A threshold rule ("add a server when CPU is above 70%, remove one below 30%") on
 ## Features
 
 - **Rule vs RL comparison**: pick a traffic pattern and watch the threshold rule and ScaleMind run on exactly the same traffic.
+- **Test on new traffic**: one click generates fresh random traffic for the chosen pattern, with a random seed the model never saw, and runs the rule and ScaleMind on it live.
+- **Custom traffic**: type your own requests per step (for example `100, 100, 650, 650, 200`) and run both controllers on it live.
 - **Realistic startup delay**: a requested server serves traffic only after 2 steps. Scale-down is immediate. Every controller faces the same delay.
 - **Traffic trend signal**: the agent sees whether traffic is falling, flat or rising, plus how many servers are still starting.
 - **Plain-language explanations**: every ScaleMind decision comes with a sentence such as "Traffic rising, CPU 62% on 4 servers. ScaleMind requested a server early, because a new server takes 2 steps to start."
@@ -248,9 +250,9 @@ cd ../frontend && npm run build
 | GET | /api/v1/meta | traffic patterns, simulator settings, model info |
 | GET | /api/v1/results | saved evaluation results without per-step traces |
 | GET | /api/v1/demo | saved results including the per-step comparisons |
-| POST | /api/v1/compare | run policies on one pattern: `{"pattern": "spike", "seed": 1000000, "policies": ["threshold", "q_learning"]}` |
+| POST | /api/v1/compare | run policies on one pattern: `{"pattern": "spike", "seed": 1000000, "policies": ["threshold", "q_learning"]}`, or on your own traffic: `{"pattern": "custom", "traffic": [100, 100, 650, 650, 200]}` |
 
-Patterns: `spike`, `periodic`, `ramp_up`, `ramp_down`, `stable`, `random`, `wikipedia`, `worldcup`. Policies: `threshold`, `q_learning`, `fixed_4`, `fixed_8`.
+Patterns: `spike`, `periodic`, `ramp_up`, `ramp_down`, `stable`, `random`, `wikipedia`, `worldcup`, `custom` (needs `traffic`: 2 to 200 values between 0 and 2000, each held for an equal share of the 200 steps). Policies: `threshold`, `q_learning`, `fixed_4`, `fixed_8`.
 
 CORS allows http://localhost:5173, http://127.0.0.1:5173, http://localhost:4173 and http://127.0.0.1:4173 by default. Override with `SCALEMIND_CORS_ORIGINS`.
 

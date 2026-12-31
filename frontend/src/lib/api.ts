@@ -41,6 +41,16 @@ export const api = {
         policies: ["threshold", "q_learning", "fixed_4", "fixed_8"],
       }),
     }),
+  compareCustom: (traffic: number[]) =>
+    request<CompareResponse>("/api/v1/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pattern: "custom",
+        traffic,
+        policies: ["threshold", "q_learning", "fixed_4", "fixed_8"],
+      }),
+    }),
 }
 
 export async function loadBundledResults(): Promise<Results> {
